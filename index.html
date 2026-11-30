@@ -74,7 +74,19 @@
   tr.is-changed { background: var(--warn-soft); }
   #pasteBox { border: 2px dashed var(--brand); background: var(--brand-soft); }
 
-  .qcard { border-left: 5px solid var(--brand); }
+  .pager { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; justify-content: center; margin: .6rem 0; }
+
+  /* รายการคำถามแบบย่อ 2 คอลัมน์ */
+  .qgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-bottom: 1rem; }
+  .qmini { order: var(--o); display: block; width: 100%; min-width: 0; text-align: left; padding: .4rem .7rem; border-left: 4px solid var(--brand); font-size: .92rem; }
+  .qmini.bad { border-left-color: var(--bad); }
+  .qmini.open { background: var(--brand-soft); border-color: var(--brand); }
+  .qmini span.line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qcard { order: var(--d); grid-column: 1 / -1; min-width: 0; margin: 0; border: 2px solid var(--brand); scroll-margin-top: .5rem; }
+  @media (max-width: 640px) {
+    .qgrid { grid-template-columns: minmax(0, 1fr); }
+    .qcard { order: var(--m); }
+  }
   .choice-row { display: flex; gap: .5rem; align-items: center; margin-bottom: .4rem; }
   .level-block { border-top: 1px solid var(--line); padding: .5rem 0; }
 
@@ -252,6 +264,36 @@ document.addEventListener('click', function (e) {
   if (fn) { e.preventDefault(); fn(el); }
 });
 
+/* ---------- แบ่งหน้า ---------- */
+
+var PAGE_SIZE = 50; // จำนวนรายการต่อหน้า (ใช้ทุกส่วนของระบบ)
+var pagers = {};
+
+/** ปุ่มเลื่อนหน้า (page เริ่มที่ 0) แสดงเมื่อมีข้อมูลเกิน 1 หน้า */
+function pager(key, total, page, onGo) {
+  pagers[key] = onGo;
+  var pages = Math.ceil(total / PAGE_SIZE);
+  if (pages <= 1) return '';
+  function button(p, label, cls, disabled) {
+    return '<button type="button" class="small ' + (cls || '') + '" data-act="page.go" data-key="' + key + '" data-p="' + p + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+  }
+  var out = button(page - 1, '‹ ก่อนหน้า', '', page === 0);
+  var last = -1;
+  for (var p = 0; p < pages; p++) {
+    if (p !== 0 && p !== pages - 1 && Math.abs(p - page) > 2) continue;
+    if (p - last > 1) out += '<span class="muted">…</span>';
+    out += button(p, (p * PAGE_SIZE + 1) + '–' + Math.min(total, (p + 1) * PAGE_SIZE), p === page ? 'primary' : '');
+    last = p;
+  }
+  return '<div class="pager">' + out + button(page + 1, 'ถัดไป ›', '', page === pages - 1) + '</div>';
+}
+
+function clampPage(page, total) { return Math.max(0, Math.min(page, Math.ceil(total / PAGE_SIZE) - 1)); }
+
+function pageSlice(list, page) { return list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE); }
+
+App.actions['page.go'] = function (el) { pagers[el.dataset.key](Number(el.dataset.p)); };
+
 /* ---------- เข้าสู่ระบบ ---------- */
 
 var loginMode = 'student';
@@ -333,6 +375,7 @@ App.actions['app.retry'] = function () { App.start(); };
   <script>
 var Student = (function () {
   var exams = [];
+  var homeData = null, homePage = 0;
   var X = null; // สถานะการสอบที่กำลังทำ
 
   function home() {
@@ -341,25 +384,8 @@ var Student = (function () {
       exams = d.exams;
       App.student = d.student;
       App.settings = d.school;
-      var s = d.student;
-      var cards = exams.map(function (e) {
-        var action = {
-          ready: '<button class="primary" data-act="stu.start" data-id="' + esc(e.id) + '">เริ่มทำข้อสอบ</button>',
-          resume: '<button class="ok" data-act="stu.resume" data-id="' + esc(e.id) + '">ทำต่อ</button>',
-          done: '<span class="badge ok">ส่งข้อสอบแล้ว</span>',
-          blocked: '<span class="badge warn">' + esc(e.note) + '</span>'
-        }[e.state];
-        return '<div class="card"><div class="row between"><div>' +
-          '<h3>' + esc(e.title) + '</h3><div class="muted">วิชา ' + esc(e.subject) + ' · ' + e.count + ' ข้อ · ' + e.duration + ' นาที' +
-          (e.closeAt ? ' · ปิดรับ ' + esc(fmtDate(e.closeAt)) : '') + (e.openAt && e.openAt > d.now ? ' · เปิด ' + esc(fmtDate(e.openAt)) : '') +
-          '</div></div><div>' + action + '</div></div></div>';
-      }).join('');
-      $('#app').innerHTML =
-        '<header class="top"><div class="wrap row between"><div><h1>' + esc(s.name || s.id) + '</h1>' +
-        '<div class="muted">รหัส ' + esc(s.id) + ' · ' + esc(s.level) + '/' + esc(s.room) + (s.no ? ' · เลขที่ ' + esc(s.no) : '') + '</div></div>' +
-        '<button data-act="app.logout">ออกจากระบบ</button></div></header>' +
-        '<div class="wrap"><div class="row between"><h2>รายการสอบ</h2><button class="small" data-act="stu.refresh">รีเฟรช</button></div>' +
-        (cards || '<div class="card center muted">ยังไม่มีข้อสอบที่เปิดให้ห้องของคุณ</div>') + '</div>';
+      homeData = d;
+      renderHome();
     }).catch(function (e) {
       showError(e);
       if (e.code !== 'AUTH') {
@@ -367,6 +393,30 @@ var Student = (function () {
           '<button class="primary" data-act="stu.refresh">ลองใหม่</button> <button data-act="app.logout">ออกจากระบบ</button></div></div>';
       }
     });
+  }
+
+  function renderHome() {
+    var d = homeData, s = d.student;
+    homePage = clampPage(homePage, exams.length);
+    var cards = pageSlice(exams, homePage).map(function (e) {
+      var action = {
+        ready: '<button class="primary" data-act="stu.start" data-id="' + esc(e.id) + '">เริ่มทำข้อสอบ</button>',
+        resume: '<button class="ok" data-act="stu.resume" data-id="' + esc(e.id) + '">ทำต่อ</button>',
+        done: '<span class="badge ok">ส่งข้อสอบแล้ว</span>',
+        blocked: '<span class="badge warn">' + esc(e.note) + '</span>'
+      }[e.state];
+      return '<div class="card"><div class="row between"><div>' +
+        '<h3>' + esc(e.title) + '</h3><div class="muted">วิชา ' + esc(e.subject) + ' · ' + e.count + ' ข้อ · ' + e.duration + ' นาที' +
+        (e.closeAt ? ' · ปิดรับ ' + esc(fmtDate(e.closeAt)) : '') + (e.openAt && e.openAt > d.now ? ' · เปิด ' + esc(fmtDate(e.openAt)) : '') +
+        '</div></div><div>' + action + '</div></div></div>';
+    }).join('');
+    var pages = pager('home', exams.length, homePage, function (p) { homePage = p; renderHome(); window.scrollTo(0, 0); });
+    $('#app').innerHTML =
+      '<header class="top"><div class="wrap row between"><div><h1>' + esc(s.name || s.id) + '</h1>' +
+      '<div class="muted">รหัส ' + esc(s.id) + ' · ' + esc(s.level) + '/' + esc(s.room) + (s.no ? ' · เลขที่ ' + esc(s.no) : '') + '</div></div>' +
+      '<button data-act="app.logout">ออกจากระบบ</button></div></header>' +
+      '<div class="wrap"><div class="row between"><h2>รายการสอบ</h2><button class="small" data-act="stu.refresh">รีเฟรช</button></div>' +
+      (cards || '<div class="card center muted">ยังไม่มีข้อสอบที่เปิดให้ห้องของคุณ</div>') + pages + '</div>';
   }
 
   function start(examId) {
@@ -384,7 +434,7 @@ var Student = (function () {
     var backup = Store.get(key);
     var offset = d.now - Date.now();
     X = {
-      d: d, key: key, offset: offset, answers: d.answers || {}, flags: {}, index: 0,
+      d: d, key: key, offset: offset, answers: d.answers || {}, flags: {}, index: 0, navPage: 0,
       rev: 0, savedRev: 0, saving: false, submitting: false, expired: false,
       tabs: d.tabSwitches, pastes: d.pasteBlocks, lastSaveTry: Date.now(),
       nextSave: Date.now() + 20000 + Math.random() * 20000
@@ -403,7 +453,7 @@ var Student = (function () {
       '<div class="center"><div class="muted">เวลาที่เหลือ</div><div class="timer" id="timer">--:--</div></div></div></div>' +
       '<div class="wrap">' + (d.exam.instructions ? '<div class="note pre">' + esc(d.exam.instructions) + '</div>' : '') +
       '<div class="exam-layout"><div id="qarea"></div>' +
-      '<div class="exam-side card"><h3 id="progress"></h3><div class="qnav" id="qnav"></div>' +
+      '<div class="exam-side card"><h3 id="progress"></h3><div class="qnav" id="qnav"></div><div id="navPager"></div>' +
       '<p class="muted">กดเลขข้อเพื่อเลือกทำข้อใดก่อนก็ได้ · สีเขียว = ตอบแล้ว · จุดส้ม = ทำเครื่องหมายไว้</p>' +
       '<button class="ok big" data-act="stu.submit">ส่งข้อสอบ</button></div></div></div></div>';
 
@@ -457,14 +507,18 @@ var Student = (function () {
 
   function renderNav() {
     var qs = X.d.questions;
-    $('#qnav').innerHTML = qs.map(function (q, i) {
+    var first = X.navPage * PAGE_SIZE;
+    $('#qnav').innerHTML = pageSlice(qs, X.navPage).map(function (q, n) {
+      var i = first + n;
       var cls = (answered(q) ? 'done ' : '') + (X.flags[q.id] ? 'flag ' : '') + (i === X.index ? 'current' : '');
       return '<button class="' + cls + '" data-act="stu.go" data-i="' + i + '" aria-label="ข้อ ' + (i + 1) + (answered(q) ? ' ตอบแล้ว' : ' ยังไม่ตอบ') + '">' + (i + 1) + '</button>';
     }).join('');
+    $('#navPager').innerHTML = pager('nav', qs.length, X.navPage, function (p) { if (X) { X.navPage = p; renderNav(); } });
     $('#progress').textContent = 'ตอบแล้ว ' + qs.filter(answered).length + ' / ' + qs.length + ' ข้อ';
   }
 
   function renderQuestion() {
+    X.navPage = Math.floor(X.index / PAGE_SIZE);
     var q = X.d.questions[X.index];
     var body;
     if (q.type === 'choice') {
@@ -674,15 +728,16 @@ var Admin = (function () {
   var ed = null;             // ข้อสอบที่กำลังแก้ไข
   var roster = [];           // รายชื่อนักเรียนในตาราง
   var view = { search: '', room: '', page: 0 };
-  var res = { examId: '', data: null, room: '' };
+  var res = { examId: '', data: null, room: '', page: 0 };
+  var examPage = 0;
+  var qpage = 0, qopen = '';   // หน้าของรายการคำถาม และข้อที่เปิดแก้ไขอยู่
   var newChoiceCount = 4;
-  var PAGE = 100;
   var rendering = false;     // กันเหตุการณ์ที่เกิดระหว่างวาดหน้าใหม่
   var self = { dirty: false };
 
   function uid(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
-  self.reset = function () { data = null; ed = null; roster = []; res = { examId: '', data: null, room: '' }; tab = 'exams'; self.dirty = false; };
+  self.reset = function () { data = null; ed = null; roster = []; res = { examId: '', data: null, room: '', page: 0 }; examPage = 0; tab = 'exams'; self.dirty = false; };
 
   self.home = function () {
     api('adminHome', {}, { retries: 3 }).then(function (d) {
@@ -751,7 +806,9 @@ var Admin = (function () {
   }
 
   function renderExams() {
-    var list = data.exams.map(function (e) {
+    examPage = clampPage(examPage, data.exams.length);
+    var pages = pager('exams', data.exams.length, examPage, function (p) { examPage = p; renderExams(); window.scrollTo(0, 0); });
+    var list = pageSlice(data.exams, examPage).map(function (e) {
       var open = e.status === 'open';
       var id = ' data-id="' + esc(e.id) + '"';
       return '<div class="card"><div class="row between"><div><h3>' + esc(e.title) + ' <span class="badge ' + (open ? 'ok' : '') + '">' + (open ? 'เปิดสอบ' : 'ปิด') + '</span></h3>' +
@@ -765,7 +822,7 @@ var Admin = (function () {
     }).join('');
     $('#content').innerHTML = '<div class="row between"><h2>ข้อสอบทั้งหมด</h2><button class="primary" data-act="adm.new">+ สร้างข้อสอบใหม่</button></div>' +
       (data.studentCount ? '' : '<div class="note warn">ยังไม่มีรายชื่อนักเรียน ไปที่แท็บ "นักเรียน" เพื่อวางข้อมูลจาก Excel</div>') +
-      (list || '<div class="card center muted">ยังไม่มีข้อสอบ</div>');
+      pages + (list || '<div class="card center muted">ยังไม่มีข้อสอบ</div>') + pages;
   }
 
   function examById(id) { return data.exams.filter(function (e) { return e.id === id; })[0]; }
@@ -780,10 +837,10 @@ var Admin = (function () {
     var e = examById(el.dataset.id);
     modal({ title: 'ลบข้อสอบ', danger: true, ok: 'ลบถาวร', body: '<p>ลบ "' + esc(e.title) + '" พร้อม<strong>คะแนนและคำตอบทั้งหมด</strong>ของชุดนี้ กู้คืนจากหน้าเว็บไม่ได้</p>' })
       .then(function (ok) {
-        if (ok) api('deleteExam', { examId: e.id }).then(function () { if (res.examId === e.id) res = { examId: '', data: null, room: '' }; self.home(); }).catch(showError);
+        if (ok) api('deleteExam', { examId: e.id }).then(function () { if (res.examId === e.id) res = { examId: '', data: null, room: '', page: 0 }; self.home(); }).catch(showError);
       });
   };
-  App.actions['adm.results'] = function (el) { tab = 'results'; res = { examId: el.dataset.id, data: null, room: '' }; render(); };
+  App.actions['adm.results'] = function (el) { tab = 'results'; res = { examId: el.dataset.id, data: null, room: '', page: 0 }; render(); };
 
   /* ===================== แก้ไขข้อสอบ ===================== */
 
@@ -801,10 +858,12 @@ var Admin = (function () {
 
   App.actions['adm.new'] = function () {
     ed = { id: uid('e'), title: '', subject: '', duration: 30, openAt: 0, closeAt: 0, shuffleQ: false, shuffleC: false, targets: [], instructions: '', questions: [], isNew: true };
+    qpage = 0;
+    qopen = '';
     renderEditor();
   };
   App.actions['adm.edit'] = function (el) {
-    api('getExam', { examId: el.dataset.id }, { retries: 2 }).then(function (e) { ed = e; renderEditor(); }).catch(showError);
+    api('getExam', { examId: el.dataset.id }, { retries: 2 }).then(function (e) { ed = e; qpage = 0; qopen = ''; renderEditor(); }).catch(showError);
   };
 
   function toLocalInput(ms) {
@@ -872,37 +931,102 @@ var Admin = (function () {
     return out;
   }
 
-  function renderQuestions() {
+  /** เหตุผลที่คำถามยังกรอกไม่ครบ ('' = ครบแล้ว) */
+  function incomplete(q) {
+    if (!String(q.text).trim() && !String(q.image).trim()) return 'ยังไม่มีคำถาม';
+    if (!(Number(q.points) > 0)) return 'ยังไม่ใส่คะแนน';
+    if (q.type === 'choice') {
+      if (q.choices.some(function (c) { return !String(c.text).trim(); })) return 'ตัวเลือกว่าง';
+      if (!q.correct) return 'ยังไม่เลือกเฉลย';
+    }
+    return '';
+  }
+
+  function miniContent(q, i) {
+    var why = incomplete(q);
+    return '<span class="line"><strong>ข้อ ' + (i + 1) + '</strong> <span class="muted">' +
+      (q.type === 'choice' ? 'เลือกตอบ ' + q.choices.length : 'พิมพ์ตอบ') + ' · ' + esc(q.points) + ' คะแนน</span>' +
+      (why ? ' <span class="badge bad">' + why + '</span>' : '') + '</span>' +
+      '<span class="line">' + (esc(q.text) || '<span class="muted">' + (q.image ? '(คำถามเป็นรูปภาพ)' : '(ยังไม่ได้พิมพ์คำถาม)') + '</span>') + '</span>';
+  }
+
+  function questionForm(q, i) {
+    var a = ' data-i="' + i + '"';
+    var end = ed.questions.length - 1;
+    var pairStart = i - (i - qpage * PAGE_SIZE) % 2;
+    var body;
+    if (q.type === 'choice') {
+      body = '<label class="field">จำนวนตัวเลือก <select data-q="' + i + '" data-qf="count" style="width:auto">' + countOptions(q.choices.length) + '</select></label>' +
+        '<div class="muted">กดวงกลมหน้าตัวเลือกที่ถูกต้อง</div>' +
+        q.choices.map(function (c, j) {
+          return '<div class="choice-row"><input type="radio" name="correct' + i + '" data-q="' + i + '" data-qf="correct" value="' + esc(c.id) + '"' + (q.correct === c.id ? ' checked' : '') + ' aria-label="ตัวเลือกที่ถูก">' +
+            '<input type="text" data-q="' + i + '" data-c="' + j + '" value="' + esc(c.text) + '" placeholder="ตัวเลือกที่ ' + (j + 1) + '">' +
+            '<button class="small danger" data-act="adm.delChoice"' + a + ' data-j="' + j + '"' + (q.choices.length <= 2 ? ' disabled' : '') + '>ลบ</button></div>';
+        }).join('');
+    } else {
+      body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ครูตรวจให้คะแนนเอง' +
+        '<textarea data-q="' + i + '" data-qf="keys">' + esc((q.keys || []).join('\n')) + '</textarea></label>' +
+        '<div class="muted">ตรวจอัตโนมัติแบบข้อความตรงกัน (ไม่สนตัวพิมพ์เล็กใหญ่และช่องว่างส่วนเกิน) ครูแก้คะแนนรายคนได้ภายหลัง</div>';
+    }
+    // --d / --m = ตำแหน่งของกล่องแก้ไขบนจอกว้าง (ใต้แถว) และจอมือถือ (ใต้ข้อนั้น)
+    return '<div class="card qcard" style="--d:' + ((pairStart + 1) * 2 + 1) + ';--m:' + (i * 2 + 1) + '"><div class="row between"><strong>แก้ไขข้อ ' + (i + 1) + '</strong><div class="row">' +
+      '<select data-q="' + i + '" data-qf="type" style="width:auto"><option value="choice"' + (q.type === 'choice' ? ' selected' : '') + '>เลือกตอบ</option><option value="text"' + (q.type === 'text' ? ' selected' : '') + '>พิมพ์ตอบ</option></select>' +
+      '<label>คะแนน <input type="number" min="0.25" step="0.25" data-q="' + i + '" data-qf="points" value="' + esc(q.points) + '" style="width:90px"></label>' +
+      '<button class="small" data-act="adm.moveQ"' + a + ' data-d="-1" title="เลื่อนขึ้น"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+      '<button class="small" data-act="adm.moveQ"' + a + ' data-d="1" title="เลื่อนลง"' + (i === end ? ' disabled' : '') + '>↓</button>' +
+      '<button class="small" data-act="adm.copyQ"' + a + '>คัดลอก</button><button class="small danger" data-act="adm.delQ"' + a + '>ลบข้อ</button></div></div>' +
+      '<label class="field">คำถาม<textarea data-q="' + i + '" data-qf="text">' + esc(q.text) + '</textarea></label>' +
+      '<label class="field">ลิงก์รูปประกอบ (ไม่บังคับ — ลิงก์ Google Drive ที่แชร์แบบ "ทุกคนที่มีลิงก์" ได้)<input type="text" data-q="' + i + '" data-qf="image" value="' + esc(q.image) + '"></label>' +
+      body +
+      '<div class="row between" style="margin-top:.75rem"><button data-act="adm.stepQ"' + a + ' data-d="-1"' + (i === 0 ? ' disabled' : '') + '>‹ ข้อก่อนหน้า</button>' +
+      '<button data-act="adm.openQ"' + a + '>ย่อข้อนี้</button>' +
+      '<button class="primary" data-act="adm.stepQ"' + a + ' data-d="1"' + (i === end ? ' disabled' : '') + '>ข้อถัดไป ›</button></div></div>';
+  }
+
+  function totalText() {
     var total = ed.questions.reduce(function (s, q) { return s + (Number(q.points) || 0); }, 0);
+    var missing = ed.questions.filter(function (q) { return incomplete(q); }).length;
+    return 'คำถาม ' + ed.questions.length + ' ข้อ · คะแนนเต็ม ' + Math.round(total * 100) / 100 + (missing ? ' · ยังไม่ครบ ' + missing + ' ข้อ' : '');
+  }
+
+  function renderQuestions() {
     rendering = true;
-    $('#questions').innerHTML = '<h3>คำถาม ' + ed.questions.length + ' ข้อ · คะแนนเต็ม <span id="total">' + Math.round(total * 100) / 100 + '</span></h3>' +
-      ed.questions.map(function (q, i) {
-        var a = ' data-i="' + i + '"';
-        var body;
-        if (q.type === 'choice') {
-          body = '<label class="field">จำนวนตัวเลือก <select data-q="' + i + '" data-qf="count" style="width:auto">' + countOptions(q.choices.length) + '</select></label>' +
-            '<div class="muted">กดวงกลมหน้าตัวเลือกที่ถูกต้อง</div>' +
-            q.choices.map(function (c, j) {
-              return '<div class="choice-row"><input type="radio" name="correct' + i + '" data-q="' + i + '" data-qf="correct" value="' + esc(c.id) + '"' + (q.correct === c.id ? ' checked' : '') + ' aria-label="ตัวเลือกที่ถูก">' +
-                '<input type="text" data-q="' + i + '" data-c="' + j + '" value="' + esc(c.text) + '" placeholder="ตัวเลือกที่ ' + (j + 1) + '">' +
-                '<button class="small danger" data-act="adm.delChoice"' + a + ' data-j="' + j + '"' + (q.choices.length <= 2 ? ' disabled' : '') + '>ลบ</button></div>';
-            }).join('');
-        } else {
-          body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ครูตรวจให้คะแนนเอง' +
-            '<textarea data-q="' + i + '" data-qf="keys">' + esc((q.keys || []).join('\n')) + '</textarea></label>' +
-            '<div class="muted">ตรวจอัตโนมัติแบบข้อความตรงกัน (ไม่สนตัวพิมพ์เล็กใหญ่และช่องว่างส่วนเกิน) ครูแก้คะแนนรายคนได้ภายหลัง</div>';
-        }
-        return '<div class="card qcard"><div class="row between"><strong>ข้อ ' + (i + 1) + '</strong><div class="row">' +
-          '<select data-q="' + i + '" data-qf="type" style="width:auto"><option value="choice"' + (q.type === 'choice' ? ' selected' : '') + '>เลือกตอบ</option><option value="text"' + (q.type === 'text' ? ' selected' : '') + '>พิมพ์ตอบ</option></select>' +
-          '<label>คะแนน <input type="number" min="0.25" step="0.25" data-q="' + i + '" data-qf="points" value="' + esc(q.points) + '" style="width:90px"></label>' +
-          '<button class="small" data-act="adm.moveQ"' + a + ' data-d="-1"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
-          '<button class="small" data-act="adm.moveQ"' + a + ' data-d="1"' + (i === ed.questions.length - 1 ? ' disabled' : '') + '>↓</button>' +
-          '<button class="small" data-act="adm.copyQ"' + a + '>คัดลอก</button><button class="small danger" data-act="adm.delQ"' + a + '>ลบข้อ</button></div></div>' +
-          '<label class="field">คำถาม<textarea data-q="' + i + '" data-qf="text">' + esc(q.text) + '</textarea></label>' +
-          '<label class="field">ลิงก์รูปประกอบ (ไม่บังคับ — ลิงก์ Google Drive ที่แชร์แบบ "ทุกคนที่มีลิงก์" ได้)<input type="text" data-q="' + i + '" data-qf="image" value="' + esc(q.image) + '"></label>' +
-          body + '</div>';
-      }).join('');
+    qpage = clampPage(qpage, ed.questions.length);
+    var first = qpage * PAGE_SIZE;
+    var pages = pager('questions', ed.questions.length, qpage, function (p) {
+      qpage = p;
+      qopen = '';
+      renderQuestions();
+      $('#questions').scrollIntoView();
+    });
+    var cards = pageSlice(ed.questions, qpage).map(function (q, n) {
+      var i = first + n;
+      var open = q.id === qopen;
+      return '<button type="button" class="qmini ' + (open ? 'open ' : '') + (incomplete(q) ? 'bad' : '') + '" style="--o:' + (i * 2) + '" data-act="adm.openQ" data-i="' + i + '" aria-expanded="' + open + '">' +
+        miniContent(q, i) + '</button>' + (open ? questionForm(q, i) : '');
+    }).join('');
+    $('#questions').innerHTML = '<h3 id="qsummary">' + totalText() + '</h3>' +
+      (ed.questions.length ? '<p class="muted">กดที่ข้อเพื่อดูหรือแก้ไข</p>' + pages + '<div class="qgrid">' + cards + '</div>' + pages
+        : '<div class="card center muted">ยังไม่มีคำถาม กดปุ่มด้านล่างเพื่อเพิ่ม</div>');
     rendering = false;
+  }
+
+  /** เปิดแก้ไขข้อที่กำหนด พร้อมเลื่อนไปยังหน้าที่ข้อนั้นอยู่ */
+  function showQuestion(i) {
+    if (!ed || !ed.questions[i]) return;
+    qopen = ed.questions[i].id;
+    qpage = Math.floor(i / PAGE_SIZE);
+    renderQuestions();
+    $('#questions .qcard').scrollIntoView({ block: 'nearest' });
+  }
+
+  /** อัปเดตการ์ดย่อและยอดรวมขณะพิมพ์ */
+  function refreshMini(i) {
+    var el = $('#questions .qmini[data-i="' + i + '"]');
+    if (!el) return;
+    el.innerHTML = miniContent(ed.questions[i], i);
+    el.classList.toggle('bad', !!incomplete(ed.questions[i]));
+    $('#qsummary').textContent = totalText();
   }
 
   function driveImage(url) {
@@ -949,33 +1073,46 @@ var Admin = (function () {
       } else {
         q[qf] = el.value;
         if (qf === 'image' && e.type === 'change') q.image = el.value = driveImage(el.value.trim());
-        if (qf === 'points') $('#total').textContent = Math.round(ed.questions.reduce(function (s, x) { return s + (Number(x.points) || 0); }, 0) * 100) / 100;
       }
+      // อัปเดตเฉพาะตอนพิมพ์ (ถ้าวาดใหม่ตอน change การกดการ์ดอื่นอาจไม่ติด)
+      if (e.type === 'input') refreshMini(Number(el.dataset.q));
     }
   }
 
   function changeQuestions(fn) { fn(ed.questions); self.dirty = true; renderQuestions(); }
 
+  App.actions['adm.openQ'] = function (el) {
+    var i = Number(el.dataset.i);
+    if (ed.questions[i].id !== qopen) return showQuestion(i);
+    qopen = '';
+    renderQuestions();
+  };
+  App.actions['adm.stepQ'] = function (el) { showQuestion(Number(el.dataset.i) + Number(el.dataset.d)); };
   App.actions['adm.addQ'] = function (el) {
-    changeQuestions(function (qs) { qs.push(newQuestion(el.dataset.type)); });
-    $('#questions').lastElementChild.scrollIntoView({ block: 'center' });
+    ed.questions.push(newQuestion(el.dataset.type));
+    self.dirty = true;
+    showQuestion(ed.questions.length - 1);
   };
   App.actions['adm.delQ'] = function (el) {
     var i = Number(el.dataset.i);
     modal({ title: 'ลบข้อ ' + (i + 1), ok: 'ลบข้อ', danger: true, body: '<p>ยืนยันการลบคำถามข้อนี้</p>' })
-      .then(function (ok) { if (ok) changeQuestions(function (qs) { qs.splice(i, 1); }); });
+      .then(function (ok) { if (ok) changeQuestions(function (qs) { qs.splice(i, 1); qopen = ''; }); });
   };
   App.actions['adm.moveQ'] = function (el) {
     var i = Number(el.dataset.i), j = i + Number(el.dataset.d);
-    changeQuestions(function (qs) { var t = qs[i]; qs[i] = qs[j]; qs[j] = t; });
+    var qs = ed.questions, t = qs[i];
+    qs[i] = qs[j];
+    qs[j] = t;
+    self.dirty = true;
+    showQuestion(j);
   };
   App.actions['adm.copyQ'] = function (el) {
     var i = Number(el.dataset.i);
-    changeQuestions(function (qs) {
-      var c = JSON.parse(JSON.stringify(qs[i]));
-      c.id = uid('q');
-      qs.splice(i + 1, 0, c);
-    });
+    var c = JSON.parse(JSON.stringify(ed.questions[i]));
+    c.id = uid('q');
+    ed.questions.splice(i + 1, 0, c);
+    self.dirty = true;
+    showQuestion(i + 1);
   };
   App.actions['adm.delChoice'] = function (el) {
     changeQuestions(function (qs) {
@@ -1001,7 +1138,12 @@ var Admin = (function () {
       self.dirty = false;
       ed = null;
       self.home();
-    }).catch(showError);
+    }).catch(function (e) {
+      showError(e);
+      // ถ้าระบบแจ้งว่าข้อไหนมีปัญหา ให้เปิดข้อนั้นทันที
+      var m = String(e.message).match(/^ข้อ (\d+)/);
+      if (m) showQuestion(Number(m[1]) - 1);
+    });
   };
 
   /* ===================== นักเรียน ===================== */
@@ -1250,24 +1392,22 @@ var Admin = (function () {
 
   function renderStudentTable() {
     var list = filtered();
-    var pages = Math.max(1, Math.ceil(list.length / PAGE));
-    view.page = Math.min(view.page, pages - 1);
+    view.page = clampPage(view.page, list.length);
+    var pages = pager('students', list.length, view.page, function (p) { view.page = p; renderStudentTable(); $('#stuTable').scrollIntoView(); });
     var bad = invalidCells();
     var problems = roster.filter(function (s) { return FIELDS.some(function (f) { return bad(s, f[0]); }); }).length;
-    var body = list.slice(view.page * PAGE, (view.page + 1) * PAGE).map(function (i) {
+    var body = pageSlice(list, view.page).map(function (i) {
       var s = roster[i];
       return '<tr class="' + (s._new ? 'is-new' : s._changed ? 'is-changed' : '') + '">' + FIELDS.map(function (f) {
         return '<td class="' + f[0] + '"><input type="text" data-row="' + i + '" data-k="' + f[0] + '" value="' + esc(s[f[0]]) + '" class="' + (bad(s, f[0]) ? 'invalid' : '') + '" aria-label="' + f[1] + '"></td>';
       }).join('') + '<td><button class="small danger" data-act="adm.delStu" data-i="' + i + '">ลบ</button></td></tr>';
     }).join('');
     $('#stuTable').innerHTML =
-      '<p>ทั้งหมด ' + roster.length + ' คน · แสดง ' + list.length + ' คน' + (problems ? ' · <span class="badge bad">ต้องแก้ไข ' + problems + ' แถว (ช่องสีแดง)</span>' : '') + '</p>' +
+      '<p>ทั้งหมด ' + roster.length + ' คน · แสดง ' + list.length + ' คน' + (problems ? ' · <span class="badge bad">ต้องแก้ไข ' + problems + ' แถว (ช่องสีแดง)</span>' : '') + '</p>' + pages +
       '<div class="table-wrap"><table class="edit"><thead><tr>' + FIELDS.map(function (f) { return '<th>' + f[1] + '</th>'; }).join('') + '<th></th></tr></thead><tbody>' + body + '</tbody></table></div>' +
-      (pages > 1 ? '<div class="row" style="margin-top:.5rem"><button data-act="adm.page" data-d="-1"' + (view.page === 0 ? ' disabled' : '') + '>ก่อนหน้า</button><span>หน้า ' + (view.page + 1) + ' / ' + pages + '</span>' +
-        '<button data-act="adm.page" data-d="1"' + (view.page === pages - 1 ? ' disabled' : '') + '>ถัดไป</button></div>' : '');
+      pages;
   }
 
-  App.actions['adm.page'] = function (el) { view.page += Number(el.dataset.d); renderStudentTable(); };
   App.actions['adm.importText'] = function () { handleImport($('#pasteBox').value); };
   App.actions['adm.addStu'] = function () {
     var d = importDefaults();
@@ -1309,7 +1449,7 @@ var Admin = (function () {
     var first = -1;
     roster.some(function (s, i) { if (FIELDS.some(function (f) { return bad(s, f[0]); })) { first = i; return true; } return false; });
     if (first >= 0) {
-      view = { search: '', room: '', page: Math.floor(first / PAGE) };
+      view = { search: '', room: '', page: Math.floor(first / PAGE_SIZE) };
       renderStudents();
       return toast('มีข้อมูลไม่ครบหรือรหัสซ้ำ กรุณาแก้ช่องสีแดง', 'bad');
     }
@@ -1353,7 +1493,7 @@ var Admin = (function () {
     $('#content').innerHTML = '<div class="card row"><label for="resExam">ข้อสอบ</label><select id="resExam" style="max-width:480px"><option value="">— เลือกข้อสอบ —</option>' +
       data.exams.map(function (e) { return '<option value="' + esc(e.id) + '"' + (res.examId === e.id ? ' selected' : '') + '>' + esc(e.subject + ' : ' + e.title) + '</option>'; }).join('') +
       '</select></div><div id="resBody"></div>';
-    $('#resExam').addEventListener('change', function (e) { res = { examId: e.target.value, data: null, room: '' }; renderResults(); });
+    $('#resExam').addEventListener('change', function (e) { res = { examId: e.target.value, data: null, room: '', page: 0 }; renderResults(); });
     if (res.examId) { if (res.data) renderResultTable(); else loadResults(); }
   }
 
@@ -1385,7 +1525,9 @@ var Admin = (function () {
     res.data.rows.forEach(function (r) { rooms[roomKey(r)] = true; });
     var scores = rows.filter(function (r) { return r.status === 'submitted'; }).map(function (r) { return r.score; });
     var avg = scores.length ? (scores.reduce(function (a, b) { return a + b; }, 0) / scores.length).toFixed(2) : '-';
-    var body = rows.map(function (r) {
+    res.page = clampPage(res.page, rows.length);
+    var pages = pager('results', rows.length, res.page, function (p) { res.page = p; renderResultTable(); $('#resBody').scrollIntoView(); });
+    var body = pageSlice(rows, res.page).map(function (r) {
       var cls = r.status === 'submitted' ? 'ok' : r.status === 'doing' ? 'warn' : '';
       var a = ' data-sid="' + esc(r.id) + '"';
       return '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.id) + '</td><td>' + esc(r.name) + '</td><td>' + esc(roomKey(r)) + '</td>' +
@@ -1398,10 +1540,10 @@ var Admin = (function () {
       '<select id="resRoom" style="width:auto"><option value="">ทุกห้อง</option>' + Object.keys(rooms).map(function (r) { return '<option value="' + esc(r) + '"' + (res.room === r ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
       '<span>ส่งแล้ว ' + scores.length + ' / ' + rows.length + ' คน · เฉลี่ย ' + avg + ' · สูงสุด ' + (scores.length ? Math.max.apply(null, scores) : '-') + ' · ต่ำสุด ' + (scores.length ? Math.min.apply(null, scores) : '-') + '</span></div>' +
       '<div class="row"><button data-act="adm.refreshRes">รีเฟรช</button><button data-act="adm.regrade">ตรวจคะแนนใหม่</button>' +
-      '<button class="danger" data-act="adm.force">สั่งส่งทุกคนที่กำลังสอบ</button><button class="primary" data-act="adm.csvRes">ดาวน์โหลดคะแนน CSV</button></div></div>' +
+      '<button class="danger" data-act="adm.force">สั่งส่งทุกคนที่กำลังสอบ</button><button class="primary" data-act="adm.csvRes">ดาวน์โหลดคะแนน CSV</button></div></div>' + pages +
       '<div class="table-wrap"><table><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ห้อง</th><th>สถานะ</th><th>คะแนน</th><th>สลับหน้าจอ</th><th>พยายามวาง</th><th></th></tr></thead><tbody>' +
-      (body || '<tr><td colspan="9" class="center muted">ไม่มีนักเรียนในห้องที่กำหนด</td></tr>') + '</tbody></table></div></div>';
-    $('#resRoom').addEventListener('change', function (e) { res.room = e.target.value; renderResultTable(); });
+      (body || '<tr><td colspan="9" class="center muted">ไม่มีนักเรียนในห้องที่กำหนด</td></tr>') + '</tbody></table></div>' + pages + '</div>';
+    $('#resRoom').addEventListener('change', function (e) { res.room = e.target.value; res.page = 0; renderResultTable(); });
   }
 
   App.actions['adm.refreshRes'] = loadResults;
@@ -1434,12 +1576,20 @@ var Admin = (function () {
           var text = function (id) { var c = (q.choices || []).filter(function (c) { return c.id === id; })[0]; return c ? c.text : ''; };
           var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : esc(q.type === 'choice' ? text(it.answer) : it.answer);
           var key = q.type === 'choice' ? esc(text(q.correct)) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">ครูตรวจเอง</span>');
-          return '<div class="card"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' +
+          return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' +
             '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' +
             '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
             (it.pending ? ' <span class="badge warn">รอตรวจ</span>' : '') + '</div></div>';
         }).join('');
-      modal({ title: 'รหัส ' + sid, wide: true, body: body, ok: canGrade ? 'บันทึกคะแนน' : false, cancel: 'ปิด' }).then(function (box) {
+      var answered = modal({ title: 'รหัส ' + sid, wide: true, body: '<div class="attPager"></div>' + body + '<div class="attPager"></div>', ok: canGrade ? 'บันทึกคะแนน' : false, cancel: 'ปิด' });
+      // ซ่อน/แสดงทีละหน้า ช่องคะแนนทุกหน้ายังอยู่ครบตอนกดบันทึก
+      var showPage = function (p) {
+        $all('#modal .att-item').forEach(function (card, n) { card.hidden = Math.floor(n / PAGE_SIZE) !== p; });
+        var html = pager('attempt', d.items.length, p, function (next) { showPage(next); $('#modal .box').scrollTop = 0; });
+        $all('#modal .attPager').forEach(function (el) { el.innerHTML = html; });
+      };
+      showPage(0);
+      answered.then(function (box) {
         if (!box) return;
         var changed = {}, n = 0;
         $all('.manual', box).forEach(function (input) {
