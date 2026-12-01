@@ -99,6 +99,13 @@
   .imgprev[hidden] { display: none; }
   .badge.set { background: var(--brand-soft); color: var(--brand); }
   .subsec { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .3rem; }
+  #qsets { border-bottom: 1px solid var(--line); margin-bottom: .8rem; padding-bottom: .2rem; }
+  #qsets h3 { margin-top: 0; }
+  .dtfield { margin: .6rem 0; }
+  .dtfield .dtrow { margin-top: .25rem; }
+  .dtfield select { width: auto; }
+  .dttime { white-space: nowrap; }
+  .dtwarn { color: #b3261e; font-size: .9em; }
   .setstoggle { font: inherit; }
   .setstoggle::after { content: ' ▼'; font-size: .75em; }
   .setstoggle[aria-expanded="true"]::after { content: ' ▲'; }
@@ -2500,8 +2507,31 @@ var Store = {
 
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
+/* วันเวลาเป็นเวลาประเทศไทย (UTC+7 ไม่มีเวลาออมแสง) และปี พ.ศ. เสมอ ไม่ขึ้นกับภาษาหรือเขตเวลาของเครื่อง */
+var TH_OFFSET = 7 * 3600000;
+var TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+var TH_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+/** แยกเวลา (มิลลิวินาที) เป็นวันเวลาประเทศไทย m เริ่มที่ 0 */
+function thParts(ms) {
+  var t = new Date(ms + TH_OFFSET);
+  return { y: t.getUTCFullYear(), m: t.getUTCMonth(), d: t.getUTCDate(), h: t.getUTCHours(), min: t.getUTCMinutes(), s: t.getUTCSeconds() };
+}
+
+/** วันเวลาประเทศไทย -> มิลลิวินาที */
+function thTime(y, m, d, h, min) { return Date.UTC(y, m, d, h, min) - TH_OFFSET; }
+
+function fmtTime(ms, seconds) {
+  var p = thParts(ms);
+  return pad2(p.h) + ':' + pad2(p.min) + (seconds ? ':' + pad2(p.s) : '') + ' น.';
+}
+
 function fmtDate(ms) {
-  return ms ? new Date(ms).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '-';
+  if (!ms) return '-';
+  var p = thParts(ms);
+  return p.d + ' ' + TH_MONTHS_SHORT[p.m] + ' ' + (p.y + 543) + ' ' + fmtTime(ms);
 }
 
 function toast(message, type) {
@@ -2911,7 +2941,7 @@ var Student = (function () {
     box.innerHTML = '<div class="shade"><div class="box" role="alertdialog" aria-modal="true"><h2>ข้อความจากครู</h2>' +
       fresh.map(function (m) {
         return '<div class="msg"><div class="pre">' + esc(m.text) + '</div><div class="muted" style="font-size:.85rem">' +
-          esc(new Date(m.at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })) + (m.from ? ' · จาก ' + esc(m.from) : '') + (m.personal ? ' · ส่งถึงคุณ' : '') + '</div></div>';
+          esc(fmtTime(m.at)) + (m.from ? ' · จาก ' + esc(m.from) : '') + (m.personal ? ' · ส่งถึงคุณ' : '') + '</div></div>';
       }).join('') +
       '<button class="primary big" style="margin-top:1rem" data-act="stu.ack">รับทราบ</button></div></div>';
     if (navigator.vibrate) { try { navigator.vibrate(200); } catch (e) {} }
@@ -3295,7 +3325,7 @@ var Student = (function () {
     var s = App.student || {};
     var text = function (y, value) { return '<text x="150" y="' + y + '" text-anchor="middle">' + esc(value) + '</text>'; };
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="170"><g transform="rotate(-22 150 85)" font-family="sans-serif" font-size="17" font-weight="bold" fill="#000" fill-opacity="0.13">' +
-      text(70, X.d.studentId) + text(94, s.name || '') + text(118, new Date(Date.now() + X.offset).toLocaleString('th-TH')) + '</g></svg>';
+      text(70, X.d.studentId) + text(94, s.name || '') + text(118, fmtDate(Date.now() + X.offset)) + '</g></svg>';
     el = document.createElement('div');
     el.id = 'wm';
     el.setAttribute('aria-hidden', 'true');
@@ -3730,6 +3760,7 @@ var Admin = (function () {
   var imgMenu = '';             // ช่องรูปที่กำลังเปิดเมนู +
   var setPick = { from: 1, to: 2 }; // ค่าที่เลือกในกล่องข้อต่อเนื่อง
   var setsOpen = false;        // กล่องข้อต่อเนื่องย่อไว้จนกว่าจะกดแสดง
+  var dtDraft = {};            // ช่องวันเวลาที่กำลังเลือก
   var newChoiceCount = 4;
   var teachers = null;         // บัญชีครู (แอดมินเท่านั้น)
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
@@ -4004,11 +4035,79 @@ var Admin = (function () {
     }).catch(showError);
   };
 
-  function toLocalInput(ms) {
-    if (!ms) return '';
-    var d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
-    return d.toISOString().slice(0, 16);
+  /* ---------- วันเวลาเปิด-ปิดสอบ: วัน เดือน ปี พ.ศ. เวลาประเทศไทย ---------- */
+
+  function daysIn(y, m) { return new Date(Date.UTC(y === '' ? 2024 : y, m + 1, 0)).getUTCDate(); }
+
+  /** ค่าที่แสดงในช่อง (ระหว่างเลือกยังไม่ครบใช้ค่าชั่วคราวใน dtDraft) */
+  function dtParts(key) {
+    if (dtDraft[key]) return dtDraft[key];
+    if (!ed[key]) return { d: '', m: '', y: '', h: '', min: '' };
+    var p = thParts(ed[key]);
+    return { d: p.d, m: p.m, y: p.y, h: p.h, min: p.min };
   }
+
+  function dtAny(p) { return Object.keys(p).some(function (k) { return p[k] !== ''; }); }
+
+  /** เลือกไว้บางช่องแต่ยังไม่ครบ */
+  function dtIncomplete(key) { return !!dtDraft[key] && !ed[key] && dtAny(dtDraft[key]); }
+
+  function dtInner(key, label) {
+    var p = dtParts(key);
+    var select = function (part, name, blank, from, to, text) {
+      var options = '<option value="">' + blank + '</option>';
+      for (var v = from; v <= to; v++) options += '<option value="' + v + '"' + (p[part] === v ? ' selected' : '') + '>' + text(v) + '</option>';
+      return '<select data-dt="' + key + '" data-part="' + part + '" aria-label="' + label + ' ' + name + '">' + options + '</select>';
+    };
+    // ช่วงปีคงที่ตั้งแต่ พ.ศ. 2568 เครื่องที่ตั้งนาฬิกาผิดจะยังเลือกปีปัจจุบันได้
+    var first = 2025, last = Math.max(new Date().getFullYear() + 3, 2030);
+    if (p.y !== '') { first = Math.min(first, p.y); last = Math.max(last, p.y); }
+    return '<strong>' + label + '</strong><div class="row dtrow">' +
+      select('d', 'วันที่', 'วัน', 1, p.m === '' ? 31 : daysIn(p.y, p.m), String) +
+      select('m', 'เดือน', 'เดือน', 0, 11, function (v) { return TH_MONTHS[v]; }) +
+      select('y', 'ปี พ.ศ.', 'ปี พ.ศ.', first, last, function (v) { return v + 543; }) +
+      '<span class="dttime">เวลา ' + select('h', 'ชั่วโมง', '--', 0, 23, pad2) + ' : ' + select('min', 'นาที', '--', 0, 59, pad2) + ' น.</span>' +
+      (dtAny(p) ? '<button type="button" class="small" data-act="adm.dtClear" data-key="' + key + '">ล้าง</button>' : '') + '</div>' +
+      (dtIncomplete(key) ? '<div class="dtwarn">ยังเลือกไม่ครบ</div>' : '');
+  }
+
+  var DT_FIELDS = { openAt: 'เปิดให้เริ่มสอบ (ไม่บังคับ)', closeAt: 'ปิดรับคำตอบ (ไม่บังคับ)' };
+
+  function dtField(key) {
+    return '<div class="dtfield" data-dtbox="' + key + '">' + dtInner(key, DT_FIELDS[key]) + '</div>';
+  }
+
+  function drawDate(key, focusPart) {
+    var box = $('[data-dtbox="' + key + '"]');
+    box.innerHTML = dtInner(key, DT_FIELDS[key]);
+    if (focusPart) $('[data-part="' + focusPart + '"]', box).focus({ preventScroll: true });
+  }
+
+  function setDatePart(key, part, value) {
+    var p = Object.assign({}, dtParts(key));
+    p[part] = value === '' ? '' : Number(value);
+    // เช่น เลือก 31 แล้วเปลี่ยนเป็นเดือนที่มี 30 วัน ต้องเลือกวันใหม่
+    if (p.d !== '' && p.m !== '' && p.d > daysIn(p.y, p.m)) p.d = '';
+    if (p.d !== '' && p.m !== '' && p.y !== '') {
+      // เลือกวันครบแล้วเติมเวลาให้ (เปิด 00:00 / ปิด 23:59) เปลี่ยนได้
+      if (p.h === '') {
+        p.h = key === 'openAt' ? 0 : 23;
+        if (p.min === '') p.min = key === 'openAt' ? 0 : 59;
+      } else if (p.min === '') p.min = 0;
+    }
+    var full = Object.keys(p).every(function (k) { return p[k] !== ''; });
+    ed[key] = full ? thTime(p.y, p.m, p.d, p.h, p.min) : 0;
+    dtDraft[key] = p;
+    drawDate(key, part);
+  }
+
+  App.actions['adm.dtClear'] = function (el) {
+    var key = el.dataset.key;
+    delete dtDraft[key];
+    ed[key] = 0;
+    self.dirty = true;
+    drawDate(key, 'd');
+  };
 
   function targetPicker() {
     // ห้องมาจากรายชื่อนักเรียนเท่านั้น ส่วนห้องที่เคยเลือกไว้แต่ไม่มีในรายชื่อแล้ว ยังแสดงเพื่อให้เอาออกได้
@@ -4073,25 +4172,24 @@ var Admin = (function () {
         ? '<div class="note warn">มีนักเรียนสอบชุดนี้แล้ว หากแก้เฉลยหรือคะแนน ให้กด "ตรวจคะแนนใหม่" ในแท็บคะแนน การลบข้อจะทำให้คำตอบข้อนั้นไม่ถูกนับ</div>' : '') +
       '<div class="card"><div class="grid">' + field('ชื่อข้อสอบ', 'title', 'text', ed.title) +
       field('วิชาที่สอบ', 'subject', 'text', ed.subject, 'list="subjects"') +
-      field('เวลาสอบ (นาที)', 'duration', 'number', ed.duration, 'min="1" max="300"') +
-      field('เปิดให้เริ่มสอบ (ไม่บังคับ)', 'openAt', 'datetime-local', toLocalInput(ed.openAt)) +
-      field('ปิดรับคำตอบ (ไม่บังคับ)', 'closeAt', 'datetime-local', toLocalInput(ed.closeAt)) + '</div>' +
+      field('เวลาสอบ (นาที)', 'duration', 'number', ed.duration, 'min="1" max="300"') + '</div>' +
+      dtField('openAt') + dtField('closeAt') +
       '<datalist id="subjects">' + Object.keys(subjects).map(function (s) { return '<option value="' + esc(s) + '">'; }).join('') + '</datalist>' +
       (isAdmin() && (data.teachers || []).length ? '<label class="field">ผู้ออกข้อสอบ<select data-f="owner">' + ownerOptions(ed.owner || '', []) + '</select></label>' : '') +
       '<label class="field">คำชี้แจง<textarea data-f="instructions">' + esc(ed.instructions) + '</textarea></label></div>' +
       '<div class="card" id="targetsCard"><h3>ห้องที่เปิดสอบ</h3>' + targetPicker() + '</div>' +
       guardCard() +
       '<div id="questions"></div>' +
-      '<div class="card" id="addCard"><div class="row">' +
-      '<button class="primary" data-act="adm.addQ" data-type="choice">+ ข้อแบบเลือกตอบ</button>' +
-      '<button class="primary" data-act="adm.addQ" data-type="text">+ ข้อแบบพิมพ์ตอบ</button>' +
+      '<div class="card" id="addCard"><div id="qsets"></div><div class="row">' +
+      '<button class="primary" data-act="adm.addQ" data-type="choice">+ คำถามปรนัย</button>' +
+      '<button class="primary" data-act="adm.addQ" data-type="text">+ คำถามอัตนัย</button>' +
       '<button class="ok" data-act="adm.saveExam">บันทึกข้อสอบ</button></div><div id="qtools"></div></div></div>';
     renderQuestions();
     $('#editor').addEventListener('input', onEdit);
     $('#editor').addEventListener('change', onEdit);
   }
 
-  function resetEditorState() { imgMenu = ''; setPick = { from: 1, to: 2 }; setsOpen = false; }
+  function resetEditorState() { imgMenu = ''; setPick = { from: 1, to: 2 }; setsOpen = false; dtDraft = {}; }
 
   function defaultGuard() { return { lockAfter: 1, fullscreen: true, bindDevice: true, code: '' }; }
 
@@ -4132,7 +4230,7 @@ var Admin = (function () {
     var run = setAt(i);
     var hasImage = q.image || (q.type === 'choice' && q.choices.some(function (c) { return c.image; }));
     return '<span class="line"><strong>ข้อ ' + (i + 1) + '</strong> <span class="muted">' +
-      (q.type === 'choice' ? 'เลือกตอบ ' + q.choices.length : 'พิมพ์ตอบ') + ' · ' + esc(q.points) + ' คะแนน' + (hasImage ? ' · มีรูป' : '') + '</span>' +
+      (q.type === 'choice' ? 'ปรนัย ' + q.choices.length + ' ตัวเลือก' : 'อัตนัย') + ' · ' + esc(q.points) + ' คะแนน' + (hasImage ? ' · มีรูป' : '') + '</span>' +
       (run ? ' <span class="badge set">ต่อเนื่อง ' + (run.from + 1) + '–' + (run.to + 1) + '</span>' : '') +
       (why ? ' <span class="badge bad">' + why + '</span>' : '') + '</span>' +
       '<span class="line">' + (esc(q.text) || '<span class="muted">' + (q.image ? '(คำถามเป็นรูปภาพ)' : '(ยังไม่ได้พิมพ์คำถาม)') + '</span>') + '</span>';
@@ -4160,7 +4258,7 @@ var Admin = (function () {
     }
     // --d / --m = ตำแหน่งของกล่องแก้ไขบนจอกว้าง (ใต้แถว) และจอมือถือ (ใต้ข้อนั้น)
     return '<div class="card qcard" style="--d:' + ((pairStart + 1) * 2 + 1) + ';--m:' + (i * 2 + 1) + '"><div class="row between"><strong>แก้ไขข้อ ' + (i + 1) + '</strong><div class="row">' +
-      '<select data-q="' + i + '" data-qf="type" style="width:auto"><option value="choice"' + (q.type === 'choice' ? ' selected' : '') + '>เลือกตอบ</option><option value="text"' + (q.type === 'text' ? ' selected' : '') + '>พิมพ์ตอบ</option></select>' +
+      '<select data-q="' + i + '" data-qf="type" style="width:auto"><option value="choice"' + (q.type === 'choice' ? ' selected' : '') + '>ปรนัย</option><option value="text"' + (q.type === 'text' ? ' selected' : '') + '>อัตนัย</option></select>' +
       '<label>คะแนน <input type="number" min="0.25" step="0.25" data-q="' + i + '" data-qf="points" value="' + esc(q.points) + '" style="width:90px"></label>' +
       '<button class="small" data-act="adm.moveQ"' + a + ' data-d="-1" title="เลื่อนขึ้น"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
       '<button class="small" data-act="adm.moveQ"' + a + ' data-d="1" title="เลื่อนลง"' + (i === end ? ' disabled' : '') + '>↓</button>' +
@@ -4312,11 +4410,11 @@ var Admin = (function () {
 
   function setsCard() {
     var n = ed.questions.length;
-    if (n < 2) return '';
+    var head = '<div id="setsCard"><h3><button type="button" class="setstoggle" data-act="adm.toggleSets" aria-expanded="' + setsOpen + '">ข้อต่อเนื่อง</button></h3>';
+    if (!setsOpen) return head + '</div>';
+    if (n < 2) return head + '<p class="muted">ต้องมีคำถามอย่างน้อย 2 ข้อ</p></div>';
     setPick.from = Math.max(1, Math.min(setPick.from, n - 1));
     setPick.to = Math.max(setPick.from + 1, Math.min(setPick.to, n));
-    var head = '<div class="subsec" id="setsCard"><h3><button type="button" class="setstoggle" data-act="adm.toggleSets" aria-expanded="' + setsOpen + '">ข้อต่อเนื่อง</button></h3>';
-    if (!setsOpen) return head + '</div>';
     return head + '<div class="row"><label>ตั้งแต่ข้อ <select id="setFrom" style="width:auto">' + numberOptions(1, n - 1, setPick.from) + '</select></label>' +
       '<label>ถึงข้อ <select id="setTo" style="width:auto">' + numberOptions(2, n, setPick.to) + '</select></label>' +
       '<button type="button" class="primary" data-act="adm.addSet">ล็อกลำดับ</button></div>' +
@@ -4328,21 +4426,19 @@ var Admin = (function () {
 
   App.actions['adm.toggleSets'] = function () {
     setsOpen = !setsOpen;
-    $('#qtools').innerHTML = questionTools();
+    $('#qsets').innerHTML = setsCard();
   };
 
   function hasChoice() { return ed.questions.some(function (q) { return q.type === 'choice'; }); }
 
-  /** ตั้งค่าที่แสดงเมื่อมีข้อแบบเลือกตอบ รวมข้อต่อเนื่อง ไว้ใต้ปุ่มเพิ่มข้อ */
-  function questionTools() {
+  /** ตั้งค่าที่แสดงเมื่อมีคำถามปรนัย อยู่ใต้ปุ่มเพิ่มคำถาม */
+  function choiceOptions() {
     var check = function (name, label) {
       return '<label class="check"><input type="checkbox" data-f="' + name + '"' + (ed[name] ? ' checked' : '') + '>' + label + '</label>';
     };
-    var options = !hasChoice() ? '' : '<div class="subsec" id="choiceOpts"><h3>ตั้งค่าข้อแบบเลือกตอบ</h3>' +
+    return !hasChoice() ? '' : '<div class="subsec" id="choiceOpts"><h3>ตั้งค่าคำถามปรนัย</h3>' +
       '<label class="field">จำนวนตัวเลือกของข้อใหม่ <select id="newCount" style="width:auto">' + countOptions(newChoiceCount) + '</select></label>' +
       check('shuffleQ', 'สลับลำดับข้อของแต่ละคน') + check('shuffleC', 'สลับลำดับตัวเลือก') + '</div>';
-    // ชุดที่มีอยู่แล้วต้องยกเลิกได้เสมอ แม้ไม่เหลือข้อแบบเลือกตอบ
-    return options + (hasChoice() || questionSets().length ? setsCard() : '');
   }
 
   App.actions['adm.addSet'] = function () {
@@ -4389,7 +4485,8 @@ var Admin = (function () {
     $('#questions').innerHTML = '<h3 id="qsummary">' + totalText() + '</h3>' +
       (ed.questions.length ? '<p class="muted">กดที่ข้อเพื่อดูหรือแก้ไข</p>' + pages + '<div class="qgrid">' + cards + '</div>' + pages
         : '<div class="card center muted">ยังไม่มีคำถาม กดปุ่มด้านล่างเพื่อเพิ่ม</div>');
-    $('#qtools').innerHTML = questionTools();
+    $('#qsets').innerHTML = setsCard();
+    $('#qtools').innerHTML = choiceOptions();
     rendering = false;
   }
 
@@ -4431,13 +4528,14 @@ var Admin = (function () {
     self.dirty = true;
     if (el.dataset.target !== undefined) {
       pickTarget(el.dataset.target, el.checked);
+    } else if (el.dataset.dt) {
+      if (e.type === 'change') setDatePart(el.dataset.dt, el.dataset.part, el.value);
     } else if (el.dataset.g) {
       var g = el.dataset.g;
       ed.guard[g] = el.type === 'checkbox' ? el.checked : g === 'lockAfter' ? Number(el.value) : el.value;
     } else if (el.dataset.f) {
       var f = el.dataset.f;
       if (el.type === 'checkbox') ed[f] = el.checked;
-      else if (f === 'openAt' || f === 'closeAt') ed[f] = el.value ? new Date(el.value).getTime() : 0;
       else ed[f] = el.value;
       if (f === 'shuffleQ' && e.type === 'change') renderQuestions();
     } else if (el.dataset.img) {
@@ -4533,6 +4631,8 @@ var Admin = (function () {
         else App.actions['adm.saveExam']();
       });
     }
+    var half = Object.keys(DT_FIELDS).filter(dtIncomplete)[0];
+    if (half) return toast('"' + DT_FIELDS[half] + '" ยังเลือกวันเวลาไม่ครบ เลือกให้ครบหรือกด "ล้าง"', 'bad');
     // ตัวเลือกการสลับแสดงเฉพาะเมื่อมีข้อแบบเลือกตอบ ถ้าไม่มี (จึงมองไม่เห็น) ต้องไม่มีผล
     var saving = hasChoice() ? ed : Object.assign({}, ed, { shuffleQ: false, shuffleC: false });
     api('saveExam', { exam: saving }, { retries: 2 }).then(function () {
@@ -5016,7 +5116,7 @@ var Admin = (function () {
     var r = findRow(el.dataset.sid);
     if (!r) return;
     var rows = r.log.slice().reverse().map(function (e) {
-      return '<tr><td style="white-space:nowrap">' + esc(new Date(e[0]).toLocaleTimeString('th-TH')) + '</td><td>' + esc(EVENT_NAMES[e[1]] || e[1]) + '</td></tr>';
+      return '<tr><td style="white-space:nowrap">' + esc(fmtTime(e[0], true)) + '</td><td>' + esc(EVENT_NAMES[e[1]] || e[1]) + '</td></tr>';
     }).join('');
     modal({ title: 'ประวัติ: ' + (r.name || r.id), ok: false, cancel: 'ปิด', body: '<p>ออกจากหน้าสอบรวม ' + r.violations + ' ครั้ง · พยายามวาง ' + r.pasteBlocks + ' ครั้ง</p>' +
       '<div class="table-wrap"><table><tbody>' + (rows || '<tr><td class="muted">ไม่มีเหตุการณ์</td></tr>') + '</tbody></table></div>' });
@@ -5189,20 +5289,21 @@ var Admin = (function () {
     el.innerHTML = messages.map(function (m) {
       return '<div class="row between" style="border-top:1px solid var(--line);padding:.5rem 0"><div style="flex:1;min-width:0"><div class="pre">' + esc(m.text) + '</div>' +
         '<div class="muted">' + (isAdmin() && m.owner ? 'จาก ' + esc(m.from) + ' · ' : '') +
-        'ถึง ' + esc(m.owner && isAdmin() && m.target === '*' ? 'ทุกคนในห้องที่ครูดูแล' : targetName(m.target)) + ' · ' + esc(fmtDate(m.at)) + (m.sending ? ' · กำลังส่ง...' : '') + '</div></div>' +
+        'ถึง ' + esc(m.owner && isAdmin() && m.target === '*' ? 'ทุกคนในห้องที่ครูดูแล' : targetName(m.target)) + (m.sending ? ' · กำลังส่ง...' : m.local ? '' : ' · ' + esc(fmtDate(m.at))) + '</div></div>' +
         '<button class="small danger" data-act="adm.delMsg" data-id="' + esc(m.id) + '"' + (m.sending ? ' disabled' : '') + '>ยกเลิกข้อความ</button></div>';
     }).join('') || '<p class="muted">ยังไม่มีข้อความ</p>';
   }
 
   /** ส่งแบบแสดงผลทันที แล้วยืนยันกับเซิร์ฟเวอร์เบื้องหลัง */
   function postMessage(target, text) {
-    var m = { id: uid('m'), at: Date.now(), target: target, text: text, sending: true };
+    var m = { id: uid('m'), at: Date.now(), target: target, text: text, sending: true, local: true };
     if (messages) messages.unshift(m);
     renderMessageList();
     return send('sendMessage', { id: m.id, target: target, text: text }).then(function () {
       m.sending = false;
       renderMessageList();
       toast('ส่งข้อความแล้ว', 'ok');
+      loadMessages(); // ใช้เวลาจากเซิร์ฟเวอร์ ไม่ใช้นาฬิกาเครื่อง
     }, function (e) {
       if (messages) messages = messages.filter(function (x) { return x !== m; });
       renderMessageList();
