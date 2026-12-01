@@ -98,6 +98,7 @@
   .imgprev { display: flex; gap: .6rem; align-items: flex-end; margin: .25rem 0 .6rem; }
   .imgprev[hidden] { display: none; }
   .badge.set { background: var(--brand-soft); color: var(--brand); }
+  .subsec { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .3rem; }
   .setrow { border-top: 1px solid var(--line); padding: .45rem 0; margin-top: .4rem; }
   .setnote { display: inline-block; background: #fff4d6; color: #7a5200; border-radius: 6px; padding: .2rem .6rem; margin-top: .5rem; font-size: .9rem; font-weight: 600; }
   .optbody { flex: 1; min-width: 0; }
@@ -254,7 +255,10 @@ function api(action, payload, opts) {
   function attempt(n) {
     return rawCall(action, payload || {}, token).then(function (res) {
       if (res && res.ok) return res.data;
-      var err = new Error(res ? res.error : 'ไม่ได้รับข้อมูลจากเซิร์ฟเวอร์');
+      var message = res ? res.error : 'ไม่ได้รับข้อมูลจากเซิร์ฟเวอร์';
+      // สคริปต์รุ่นเก่าไม่รู้จักคำสั่งใหม่
+      if (message === 'ไม่รู้จักคำสั่ง') message = 'Apps Script ที่ใช้งานอยู่ยังเป็นรุ่นเก่า ต้องอัปเดต Code.gs แล้วทำให้ใช้งานได้เป็น "เวอร์ชันใหม่"';
+      var err = new Error(message);
       err.code = res ? res.code : 'NETWORK';
       throw err;
     }, function (e) {
@@ -1426,6 +1430,8 @@ var Admin = (function () {
   var teachers = null;         // บัญชีครู (แอดมินเท่านั้น)
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
+  var NEED_API = 5;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
   function ownerText(e) { return e.owner ? e.ownerName || '(ไม่พบชื่อครู)' : 'แอดมิน'; }
@@ -1443,7 +1449,7 @@ var Admin = (function () {
   self.reset = function () { Store.del('admin'); data = null; ed = null; roster = []; res = { examId: '', data: null, room: '', page: 0 }; examPage = 0; tab = 'exams'; self.dirty = false;
     rosterLoaded = false; examCache = {}; messages = null; msgDraft = { type: '*', room: '', sid: '', text: '' };
     pending = 0; changes++; queue = Promise.resolve(); clearInterval(resultTimer); resultTimer = null;
-    teachers = null; teacherForm = null; ownerFilter = 'all'; view = { search: '', room: '', page: 0 };
+    serverOld = false; teachers = null; teacherForm = null; ownerFilter = 'all'; view = { search: '', room: '', page: 0 };
   };
 
   /** แสดงข้อมูลที่มีอยู่ทันที แล้วโหลดข้อมูลล่าสุดเบื้องหลัง */
@@ -1465,10 +1471,12 @@ var Admin = (function () {
       if (token !== App.token || version !== changes || pending) return;
       var first = !data;
       var changed = first || JSON.stringify(d) !== JSON.stringify(data);
+      var old = (d.api || 0) < NEED_API, flipped = old !== serverOld;
+      serverOld = old;
       data = d;
       App.settings = d.settings;
       Store.set('admin', { token: token, data: d });
-      if (first || !$('#content')) return render();
+      if (first || flipped || !$('#content')) return render();
       if (!changed) return;
       updateHeader();
       if (tab === 'exams' && !ed) renderExams();
@@ -1497,8 +1505,25 @@ var Admin = (function () {
     });
   }
 
+  /** คำเตือนและวิธีแก้เมื่อ Code.gs ยังเป็นรุ่นเก่า */
+  function oldServerBox() {
+    return '<div class="alertbox oldserver"><strong>Apps Script ที่ใช้งานอยู่ยังเป็นรุ่นเก่า</strong>' +
+      '<div>หน้าเว็บอัปเดตแล้ว แต่ Code.gs ยังไม่อัปเดต เมนูบัญชีครู คะแนน และการบันทึกข้อสอบจึงใช้ไม่ได้</div>' +
+      '<ol><li>เปิดโปรเจกต์ Apps Script เดิม ลบโค้ดใน Code.gs ทั้งหมด วาง Code.gs ไฟล์ใหม่ แล้วกดบันทึก</li>' +
+      '<li>กด <strong>ทำให้ใช้งานได้ (Deploy)</strong> → <strong>จัดการการทำให้ใช้งานได้ (Manage deployments)</strong></li>' +
+      '<li>กดไอคอนดินสอ ช่องเวอร์ชันเลือก <strong>เวอร์ชันใหม่ (New version)</strong> แล้วกด <strong>ทำให้ใช้งานได้</strong></li>' +
+      '<li>กลับมาหน้านี้แล้วรีเฟรช</li></ol></div>';
+  }
+
+  /** แสดงข้อผิดพลาดแทนข้อความ "กำลังโหลด" พร้อมปุ่มลองใหม่ */
+  function loadFailed(el, err, tabName) {
+    if (!el || (err && err.code === 'AUTH')) return;
+    el.innerHTML = '<div class="card center"><p>โหลดข้อมูลไม่สำเร็จ: ' + esc(err.message || String(err)) + '</p>' +
+      '<button class="primary" data-act="adm.tab" data-tab="' + tabName + '">ลองใหม่</button></div>';
+  }
+
   function autoRefresh() {
-    if (App.role !== 'admin' || document.hidden || !data || modalResolve) return;
+    if (App.role !== 'admin' || document.hidden || !data || modalResolve || serverOld) return;
     if (tab === 'results' && res.examId) loadResults(true);
   }
 
@@ -1525,8 +1550,10 @@ var Admin = (function () {
       (admin ? '<button data-act="adm.system">' + (s.systemOpen ? 'ปิดระบบสอบ' : 'เปิดระบบสอบ') + '</button>' : '') + '<button data-act="app.logout">ออกจากระบบ</button></div></div></header>' +
       '<div class="wrap"><nav class="tabs">' + tabs.map(function (t) {
         return '<button data-act="adm.tab" data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'active' : '') + '">' + t[1] + '</button>';
-      }).join('') + '</nav><div id="content"></div></div>';
+      }).join('') + '</nav>' + (serverOld ? oldServerBox() : '') + '<div id="content"></div></div>';
     if (ed) return renderEditor();
+    // เมนูที่ต้องใช้สคริปต์รุ่นใหม่ ไม่ปล่อยให้ค้างโหลด
+    if (serverOld && (tab === 'teachers' || tab === 'results')) return;
     ({ exams: renderExams, students: renderStudents, teachers: renderTeachers, results: renderResults, messages: renderMessages, settings: renderSettings })[tab]();
   }
 
@@ -1613,7 +1640,7 @@ var Admin = (function () {
 
   App.actions['adm.status'] = function (el) {
     var e = examById(el.dataset.id), status = el.dataset.status;
-    if (status === 'open' && (!e.questionCount || !e.targets.length)) return toast(!e.questionCount ? 'ยังไม่มีคำถามในข้อสอบนี้' : 'ยังไม่ได้เลือกระดับชั้น/ห้องที่สอบได้', 'bad');
+    if (status === 'open' && (!e.questionCount || !e.targets.length)) return toast(!e.questionCount ? 'ยังไม่มีคำถามในข้อสอบนี้' : 'ยังไม่ได้เลือกห้องที่เปิดสอบ', 'bad');
     e.status = status;
     renderExams();
     send('setExamStatus', { examId: e.id, status: status }).then(function (r) {
@@ -1680,29 +1707,27 @@ var Admin = (function () {
   }
 
   function targetPicker() {
+    // ห้องมาจากรายชื่อนักเรียนเท่านั้น ส่วนห้องที่เคยเลือกไว้แต่ไม่มีในรายชื่อแล้ว ยังแสดงเพื่อให้เอาออกได้
     var rooms = {};
-    ['ม.1', 'ม.2', 'ม.3', 'ม.4', 'ม.5', 'ม.6'].forEach(function (l) { rooms[l] = {}; });
-    function add(key) {
+    Object.keys(data.rooms).concat(ed.targets).forEach(function (key) {
       var p = key.split('|');
       if (!rooms[p[0]]) rooms[p[0]] = {};
-      if (p[1] !== '*') rooms[p[0]][p[1]] = rooms[p[0]][p[1]] || 0;
-      return p;
-    }
-    Object.keys(data.rooms).forEach(function (k) { var p = add(k); rooms[p[0]][p[1]] = data.rooms[k]; });
-    ed.targets.forEach(add);
-    if (!isAdmin()) data.me.rooms.forEach(function (k) { if (k !== '*') add(k); });
-    // ครูเห็นเฉพาะห้องที่มีสิทธิ์ (และห้องที่เลือกไว้เดิม เพื่อให้เอาออกได้)
+      if (p[1] !== '*') rooms[p[0]][p[1]] = data.rooms[key] || 0;
+    });
+    // ครูเห็นเฉพาะห้องที่มีสิทธิ์ (และห้องที่เลือกไว้เดิม)
     var usable = function (value) { return allowed(value) || ed.targets.indexOf(value) >= 0; };
     var box = function (value, label) {
       return !usable(value) ? '' : '<label class="check"><input type="checkbox" data-target="' + esc(value) + '"' + (ed.targets.indexOf(value) >= 0 ? ' checked' : '') + '>' +
         esc(label) + (allowed(value) ? '' : ' (นอกสิทธิ์ ให้เอาออก)') + '</label>';
     };
-    return Object.keys(rooms).sort(function (a, b) { return a.localeCompare(b, 'th', { numeric: true }); }).map(function (level) {
-      var list = Object.keys(rooms[level]).sort(function (a, b) { return a.localeCompare(b, 'th', { numeric: true }); });
-      var boxes = box(level + '|*', 'ทุกห้อง') +
-        list.map(function (r) { return box(level + '|' + r, 'ห้อง ' + r + ' (' + (rooms[level][r] || 0) + ' คน)'); }).join('');
+    var byName = function (a, b) { return a.localeCompare(b, 'th', { numeric: true }); };
+    return Object.keys(rooms).sort(byName).map(function (level) {
+      var list = Object.keys(rooms[level]).sort(byName);
+      var inRoster = list.some(function (r) { return rooms[level][r] > 0; });
+      var boxes = (inRoster || ed.targets.indexOf(level + '|*') >= 0 ? box(level + '|*', 'ทุกห้อง') : '') +
+        list.map(function (r) { return box(level + '|' + r, 'ห้อง ' + r + (rooms[level][r] ? ' (' + rooms[level][r] + ' คน)' : ' (ไม่มีในรายชื่อ)')); }).join('');
       return boxes ? '<div class="level-block"><strong>' + esc(level) + '</strong> &nbsp;' + boxes + '</div>' : '';
-    }).join('') || '<p class="muted">ยังไม่มีห้องที่เลือกได้</p>';
+    }).join('') || '<p class="muted">' + (isAdmin() ? 'ยังไม่มีห้อง ให้เพิ่มรายชื่อนักเรียนในเมนู "นักเรียน" ก่อน' : 'ยังไม่มีรายชื่อนักเรียนในห้องที่ดูแล กรุณาแจ้งแอดมิน') + '</p>';
   }
 
   function renderEditor() {
@@ -1723,17 +1748,14 @@ var Admin = (function () {
       field('ปิดรับคำตอบ (ไม่บังคับ)', 'closeAt', 'datetime-local', toLocalInput(ed.closeAt)) + '</div>' +
       '<datalist id="subjects">' + Object.keys(subjects).map(function (s) { return '<option value="' + esc(s) + '">'; }).join('') + '</datalist>' +
       (isAdmin() && (data.teachers || []).length ? '<label class="field">ผู้ดูแลข้อสอบนี้ (ผู้ดูแลเท่านั้นที่เห็นและแก้ได้ นอกจากแอดมิน)<select data-f="owner">' + ownerOptions(ed.owner || '', []) + '</select></label>' : '') +
-      '<label class="field">คำชี้แจง<textarea data-f="instructions">' + esc(ed.instructions) + '</textarea></label>' +
-      '<label class="check"><input type="checkbox" data-f="shuffleQ"' + (ed.shuffleQ ? ' checked' : '') + '>สลับลำดับข้อของแต่ละคน</label>' +
-      '<label class="check"><input type="checkbox" data-f="shuffleC"' + (ed.shuffleC ? ' checked' : '') + '>สลับลำดับตัวเลือก</label></div>' +
+      '<label class="field">คำชี้แจง<textarea data-f="instructions">' + esc(ed.instructions) + '</textarea></label></div>' +
+      '<div class="card" id="targetsCard"><h3>ห้องที่เปิดสอบ</h3>' + targetPicker() + '</div>' +
       guardCard() +
-      '<div class="card"><h3>ระดับชั้น / ห้องที่สอบได้</h3>' + targetPicker() +
-      '<div class="row" style="margin-top:.5rem"><input type="text" id="addRoom" placeholder="เพิ่มห้องเอง เช่น ม.4/3" style="max-width:220px"><button data-act="adm.addRoom">เพิ่มห้อง</button></div></div>' +
       '<div id="questions"></div>' +
-      '<div class="card row"><label>จำนวนตัวเลือกของข้อใหม่ <select id="newCount" style="width:auto">' + countOptions(newChoiceCount) + '</select></label>' +
+      '<div class="card" id="addCard"><div class="row">' +
       '<button class="primary" data-act="adm.addQ" data-type="choice">+ ข้อแบบเลือกตอบ</button>' +
       '<button class="primary" data-act="adm.addQ" data-type="text">+ ข้อแบบพิมพ์ตอบ</button>' +
-      '<button class="ok" data-act="adm.saveExam">บันทึกข้อสอบ</button></div></div>';
+      '<button class="ok" data-act="adm.saveExam">บันทึกข้อสอบ</button></div><div id="qtools"></div></div></div>';
     renderQuestions();
     $('#editor').addEventListener('input', onEdit);
     $('#editor').addEventListener('change', onEdit);
@@ -1741,7 +1763,7 @@ var Admin = (function () {
 
   function resetEditorState() { imgMenu = ''; setPick = { from: 1, to: 2 }; }
 
-  function defaultGuard() { return { lockAfter: 3, fullscreen: true, bindDevice: true, code: '' }; }
+  function defaultGuard() { return { lockAfter: 1, fullscreen: true, bindDevice: true, code: '' }; }
 
   function guardCard() {
     var g = ed.guard = ed.guard || defaultGuard();
@@ -1751,12 +1773,11 @@ var Admin = (function () {
       return '<label class="check"><input type="checkbox" data-g="' + name + '"' + (g[name] ? ' checked' : '') + '>' + label + '</label>';
     };
     return '<div class="card"><h3>ป้องกันการทุจริต</h3><div class="grid">' +
-      '<label class="field">ล็อกข้อสอบเมื่อออกจากหน้าสอบครบ<select data-g="lockAfter">' + limits.sort(function (a, b) { return a - b; }).map(function (n) {
-        return '<option value="' + n + '"' + (g.lockAfter === n ? ' selected' : '') + '>' + (n ? n + ' ครั้ง' : 'ไม่ล็อก (นับอย่างเดียว)') + '</option>';
+      '<label class="field">ล็อกหน้าจอเมื่อสลับหน้าจอทันที<select data-g="lockAfter">' + limits.sort(function (a, b) { return a - b; }).map(function (n) {
+        return '<option value="' + n + '"' + (g.lockAfter === n ? ' selected' : '') + '>' + (n ? n + ' ครั้ง' : 'ไม่ล็อก') + '</option>';
       }).join('') + '</select></label>' +
-      '<label class="field">รหัสห้องสอบ (ไม่บังคับ)<input type="text" data-g="code" maxlength="20" autocomplete="off" placeholder="เช่น 4821 แจ้งในห้องสอบ" value="' + esc(g.code) + '"></label></div>' +
-      check('fullscreen', 'บังคับทำแบบเต็มจอ (ยกเว้น iPhone/iPad)') + check('bindDevice', 'ผูกการสอบกับเครื่องแรกที่เริ่มสอบ') +
-      '<div class="muted">เปิดเสมอ: ซ่อนข้อสอบเมื่อออกจากหน้า, กันคัดลอก/วาง/พิมพ์, ลายน้ำชื่อนักเรียน, กันจอดับ</div></div>';
+      '<label class="field">รหัสห้องสอบ (ถ้ามี)<input type="text" data-g="code" maxlength="20" autocomplete="off" placeholder="เช่น 4821 แจ้งในห้องสอบ" value="' + esc(g.code) + '"></label></div>' +
+      check('fullscreen', 'ล็อกให้แสดงผลเต็มหน้าจอ') + check('bindDevice', 'ล็อกบัญชีเมื่อเข้าระบบหลายเครื่อง') + '</div>';
   }
 
   function countOptions(selected) {
@@ -1964,7 +1985,7 @@ var Admin = (function () {
     if (n < 2) return '';
     setPick.from = Math.max(1, Math.min(setPick.from, n - 1));
     setPick.to = Math.max(setPick.from + 1, Math.min(setPick.to, n));
-    return '<div class="card" id="setsCard"><h3>ข้อต่อเนื่อง (ห้ามสลับลำดับกันภายในชุด)</h3>' +
+    return '<div class="subsec" id="setsCard"><h3>ข้อต่อเนื่อง (ห้ามสลับลำดับกันภายในชุด)</h3>' +
       '<div class="row"><label>ตั้งแต่ข้อ <select id="setFrom" style="width:auto">' + numberOptions(1, n - 1, setPick.from) + '</select></label>' +
       '<label>ถึงข้อ <select id="setTo" style="width:auto">' + numberOptions(2, n, setPick.to) + '</select></label>' +
       '<button type="button" class="primary" data-act="adm.addSet">ล็อกลำดับ</button></div>' +
@@ -1974,6 +1995,20 @@ var Admin = (function () {
       }).join('') +
       '<div class="muted">' + (ed.shuffleQ ? 'ตอนสลับข้อ ทั้งชุดอาจย้ายตำแหน่งพร้อมกัน เลขข้อที่นักเรียนเห็นจึงอาจต่างจากที่ครูเห็น (ในคำถามไม่ควรอ้างเลขข้อ)'
         : 'ขณะนี้ปิด "สลับลำดับข้อ" อยู่ ทุกข้อเรียงตามลำดับอยู่แล้ว') + '</div></div>';
+  }
+
+  function hasChoice() { return ed.questions.some(function (q) { return q.type === 'choice'; }); }
+
+  /** ตั้งค่าที่แสดงเมื่อมีข้อแบบเลือกตอบ รวมข้อต่อเนื่อง ไว้ใต้ปุ่มเพิ่มข้อ */
+  function questionTools() {
+    var check = function (name, label) {
+      return '<label class="check"><input type="checkbox" data-f="' + name + '"' + (ed[name] ? ' checked' : '') + '>' + label + '</label>';
+    };
+    var options = !hasChoice() ? '' : '<div class="subsec" id="choiceOpts"><h3>ตั้งค่าข้อแบบเลือกตอบ</h3>' +
+      '<label class="field">จำนวนตัวเลือกของข้อใหม่ <select id="newCount" style="width:auto">' + countOptions(newChoiceCount) + '</select></label>' +
+      check('shuffleQ', 'สลับลำดับข้อของแต่ละคน') + check('shuffleC', 'สลับลำดับตัวเลือก') + '</div>';
+    // ชุดที่มีอยู่แล้วต้องยกเลิกได้เสมอ แม้ไม่เหลือข้อแบบเลือกตอบ
+    return options + (hasChoice() || questionSets().length ? setsCard() : '');
   }
 
   App.actions['adm.addSet'] = function () {
@@ -2018,8 +2053,9 @@ var Admin = (function () {
         miniContent(q, i) + '</button>' + (open ? questionForm(q, i) : '');
     }).join('');
     $('#questions').innerHTML = '<h3 id="qsummary">' + totalText() + '</h3>' +
-      (ed.questions.length ? setsCard() + '<p class="muted">กดที่ข้อเพื่อดูหรือแก้ไข</p>' + pages + '<div class="qgrid">' + cards + '</div>' + pages
+      (ed.questions.length ? '<p class="muted">กดที่ข้อเพื่อดูหรือแก้ไข</p>' + pages + '<div class="qgrid">' + cards + '</div>' + pages
         : '<div class="card center muted">ยังไม่มีคำถาม กดปุ่มด้านล่างเพื่อเพิ่ม</div>');
+    $('#qtools').innerHTML = questionTools();
     rendering = false;
   }
 
@@ -2048,7 +2084,7 @@ var Admin = (function () {
 
   function onEdit(e) {
     var el = e.target;
-    if (!ed || rendering || el.id === 'addRoom' || el.type === 'file') return;
+    if (!ed || rendering || el.type === 'file') return;
     if (el.id === 'newCount') { newChoiceCount = Number(el.value); return; }
     if (el.id === 'setFrom' || el.id === 'setTo') {
       setPick[el.id === 'setFrom' ? 'from' : 'to'] = Number(el.value);
@@ -2156,20 +2192,17 @@ var Admin = (function () {
       if (q.correct === removed.id) q.correct = '';
     });
   };
-  App.actions['adm.addRoom'] = function () {
-    var c = splitClass($('#addRoom').value);
-    if (!c.room || !c.level) return toast('พิมพ์ในรูปแบบ ระดับ/ห้อง เช่น ม.4/3', 'bad');
-    var key = c.level + '|' + c.room;
-    if (!allowed(key)) return toast('ห้องนี้อยู่นอกห้องที่คุณดูแล', 'bad');
-    if (ed.targets.indexOf(key) < 0) ed.targets.push(key);
-    self.dirty = true;
-    var y = window.scrollY;
-    renderEditor();
-    window.scrollTo(0, y);
-  };
   App.actions['adm.back'] = function () { leaveGuard(function () { ed = null; render(); refresh(true); }); };
   App.actions['adm.saveExam'] = function () {
-    var saving = ed;
+    // สคริปต์รุ่นเก่าจะบันทึกไม่ครบ (รูปในตัวเลือก ข้อต่อเนื่อง การป้องกัน) จึงตรวจรุ่นอีกครั้งก่อน
+    if (serverOld) {
+      return refresh(true).then(function () {
+        if (serverOld) toast('ยังบันทึกไม่ได้ ต้องอัปเดต Code.gs ก่อน (ดูวิธีในกรอบสีแดง) อย่าปิดหรือรีเฟรชหน้านี้ถ้าต้องการเก็บการแก้ไข', 'bad');
+        else App.actions['adm.saveExam']();
+      });
+    }
+    // ตัวเลือกการสลับแสดงเฉพาะเมื่อมีข้อแบบเลือกตอบ ถ้าไม่มี (จึงมองไม่เห็น) ต้องไม่มีผล
+    var saving = hasChoice() ? ed : Object.assign({}, ed, { shuffleQ: false, shuffleC: false });
     api('saveExam', { exam: saving }, { retries: 2 }).then(function () {
       toast('บันทึกข้อสอบแล้ว', 'ok');
       self.dirty = false;
@@ -2214,7 +2247,10 @@ var Admin = (function () {
       rosterLoaded = true;
       roster = list;
       if (changed) renderStudents();
-    }).catch(showError);
+    }).catch(function (e) {
+      showError(e);
+      if (!rosterLoaded && tab === 'students') loadFailed($('#content'), e, 'students');
+    });
   }
 
   function normalizeLevel(s) {
@@ -2514,6 +2550,12 @@ var Admin = (function () {
       api('saveStudents', { students: roster }, { retries: 2 }).then(function (r) {
         toast('บันทึกแล้ว ' + r.count + ' คน', 'ok');
         roster.forEach(function (s) { delete s._new; delete s._changed; });
+        data.rooms = roster.reduce(function (rooms, s) {
+          var key = String(s.level).trim() + '|' + String(s.room).trim();
+          rooms[key] = (rooms[key] || 0) + 1;
+          return rooms;
+        }, {});
+        data.studentCount = roster.length;
         self.dirty = false;
         changes++;
         renderStudents();
@@ -2561,6 +2603,7 @@ var Admin = (function () {
   }
 
   function loadResults(quiet) {
+    if (serverOld) return;
     var id = res.examId, current = res;
     if (current.loading && quiet === true) return;
     current.loading = true;
@@ -2585,6 +2628,7 @@ var Admin = (function () {
     }).catch(function (e) {
       current.loading = false;
       if (quiet !== true) showError(e);
+      if (!current.data && res === current && tab === 'results') loadFailed($('#resBody'), e, 'results');
     });
   }
 
@@ -2913,10 +2957,14 @@ var Admin = (function () {
   /* ===================== บัญชีครู (แอดมิน) ===================== */
 
   function loadTeachers() {
+    if (serverOld) return;
     api('listTeachers', {}, { quiet: teachers !== null, retries: 3 }).then(function (list) {
       teachers = list;
       if (tab === 'teachers' && !teacherForm) renderTeachers();
-    }).catch(showError);
+    }).catch(function (e) {
+      showError(e);
+      if (teachers === null && tab === 'teachers') loadFailed($('#content'), e, 'teachers');
+    });
   }
 
   /** รหัสสุ่ม 10 ตัว ตัดตัวที่อ่านสับสน (0 O 1 l I) */
