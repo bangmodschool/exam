@@ -176,6 +176,49 @@
   #toast div { background: var(--ink); color: #fff; padding: .55rem 1rem; border-radius: 8px; margin-top: .4rem; }
   #toast div.bad { background: var(--bad); }
   #toast div.ok { background: var(--ok); }
+
+  #modal .box.att { padding-top: 0; }
+  .attnav { background: #fff; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; margin: 0 -1.1rem; padding: .6rem 1.1rem; z-index: 3; }
+  .attnav.top { position: sticky; top: 0; border-bottom: 1px solid #d0d5dd; }
+  .attnav.bottom { position: sticky; bottom: -1.1rem; border-top: 1px solid #d0d5dd; margin-bottom: -1.1rem; }
+  .attnav .attwho { flex: 1 1 14rem; }
+  .attnav .who { font-weight: 400; max-width: 9rem; display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .skel { height: 1.1rem; background: linear-gradient(90deg, #eef1f6, #f8fafc, #eef1f6); background-size: 200% 100%; animation: skel 1.1s linear infinite; border-radius: 6px; margin: .7rem 0; }
+  .skel.short { width: 55%; }
+  @keyframes skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .sv.ok { color: #1a7f4b; } .sv.bad { color: #c0392b; }
+  details.qmeta { margin-top: .75rem; } details.qmeta summary { cursor: pointer; color: #475467; }
+  #report { position: fixed; inset: 0; z-index: 40; background: #e4e7ec; overflow: auto; color: #101828; }
+  #report .repbar { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid #d0d5dd; padding: .6rem 1rem; display: flex; flex-wrap: wrap; gap: .6rem; justify-content: space-between; align-items: center; }
+  #report .repopt { padding: .5rem 0; display: grid; gap: .5rem; }
+  #report .sheet { background: #fff; max-width: 210mm; margin: 1rem auto; padding: 12mm; box-shadow: 0 2px 10px #0003; font-size: 13px; }
+  #report .sheet.land { max-width: 297mm; }
+  #report .rh { text-align: center; margin-bottom: .6rem; } #report .rh h2 { margin: .1rem 0; font-size: 1.15rem; }
+  #report h3 { margin: 1rem 0 .3rem; font-size: 1rem; } #report h4 { margin: .8rem 0 .3rem; font-size: .92rem; }
+  #report table { border-collapse: collapse; width: 100%; margin: .3rem 0; }
+  #report th, #report td { border: 1px solid #98a2b3; padding: 2px 6px; vertical-align: top; }
+  #report th { background: #f2f4f7; text-align: center; }
+  #report thead { display: table-header-group; } #report tr { break-inside: avoid; }
+  #report .c { text-align: center; }
+  #report .abs { color: #d92d20; font-weight: 700; }
+  #report .warnx { color: #b54708; }
+  #report .sum { margin: .5rem 0; }
+  #report .chip { display: inline-block; padding: 0 .5rem; border-radius: 999px; font-size: .85em; font-weight: 600; }
+  #report .chip.g { background: #d1fadf; color: #05603a; } #report .chip.r { background: #fee4e2; color: #b42318; } #report .chip.y { background: #fef0c7; color: #b54708; }
+  #report .why { font-size: .85em; color: #475467; }
+  #report .op { display: inline-block; margin-right: .4rem; white-space: nowrap; }
+  #report .op.g { color: #05603a; } #report .op.r { color: #b42318; font-weight: 700; } #report .op.k { color: #175cd3; font-weight: 700; }
+  #report .bar { background: #eef1f6; height: .8rem; border-radius: 4px; overflow: hidden; } #report .bar i { display: block; height: 100%; background: #2e90fa; }
+  #report .items { font-size: 11px; } #report .adv { margin: .3rem 0; padding-left: 1.2rem; } #report .foot { color: #475467; font-size: 11px; }
+  @page land { size: A4 landscape; margin: 10mm; }
+  @media print {
+    body.reporting > *:not(#report) { display: none !important; }
+    #report { position: static; background: #fff; overflow: visible; }
+    #report .noprint { display: none !important; }
+    #report .sheet { box-shadow: none; margin: 0; padding: 0; max-width: none; break-after: page; }
+    #report .sheet.land { page: land; }
+    #report .sheet:last-child { break-after: auto; }
+  }
 </style>
 </head>
 <body>
@@ -2830,7 +2873,42 @@ var Student = (function () {
     Store.set('home', { token: App.token, data: d });
     if (live.data && live.data.now > d.now) applyExamList(live.data);
     renderHome();
+    showResults();
   }
+
+  /** ครูประกาศคะแนนแล้ว: เด้งหน้าต่างผลสอบของวิชานั้น (เฉพาะที่ยังไม่เคยกดรับทราบ) */
+  function resultBody(list) {
+    return list.map(function (e) {
+      var pct = e.result.max ? Math.round(e.result.score / e.result.max * 1000) / 10 : 0;
+      return '<div class="res card center"><div class="muted">วิชา ' + esc(e.subject) + '</div><h3>' + esc(e.title) + '</h3>' +
+        '<div style="font-size:2.4rem;font-weight:700;line-height:1.2">' + esc(e.result.score) + ' <span class="muted" style="font-size:1.2rem">/ ' + esc(e.result.max) + '</span></div>' +
+        '<div class="muted">คิดเป็นร้อยละ ' + pct + '</div></div>';
+    }).join('');
+  }
+
+  function showResults(force) {
+    if (!homeData || X) return;
+    var fresh = exams.filter(function (e) { return e.result && (force ? e.id === force : !e.result.seen); });
+    if (!fresh.length) return;
+    var sig = fresh.map(function (e) { return e.id + ':' + e.result.at; }).join();
+    if (live.resSig === sig && $('#modal .res')) return;
+    live.resSig = sig;
+    if (document.activeElement) document.activeElement.blur();
+    modal({ title: 'ประกาศคะแนนสอบ', ok: 'รับทราบ', cancel: false, body: resultBody(fresh) }).then(function (box) {
+      live.resSig = '';
+      if (!box) return;
+      fresh.forEach(function (e) {
+        if (e.result.seen) return;
+        e.result.seen = Date.now();
+        api('ackAnnounce', { examId: e.id }, { quiet: true, retries: 4 }).catch(function () {});
+      });
+      Store.set('home', { token: App.token, data: homeData });
+      if (atHome) renderHome();
+    });
+    if (navigator.vibrate) { try { navigator.vibrate(150); } catch (e) {} }
+  }
+
+  App.actions['stu.score'] = function (el) { showResults(el.dataset.id); };
 
   function renderHome() {
     var d = homeData, s = d.student;
@@ -2840,7 +2918,7 @@ var Student = (function () {
       var action = {
         ready: '<button class="primary" data-act="stu.start" data-id="' + esc(e.id) + '">เริ่มทำข้อสอบ</button>',
         resume: '<button class="ok" data-act="stu.resume" data-id="' + esc(e.id) + '">ทำต่อ</button>',
-        done: '<span class="badge ok">ส่งข้อสอบแล้ว</span>',
+        done: '<span class="badge ok">ส่งข้อสอบแล้ว</span>' + (e.result ? ' <button class="small" data-act="stu.score" data-id="' + esc(e.id) + '">ดูคะแนน ' + esc(e.result.score) + '/' + esc(e.result.max) + '</button>' : ''),
         blocked: '<span class="badge warn">' + esc(e.note) + '</span>'
       }[e.state];
       return '<div class="card"><div class="row between"><div>' +
@@ -2915,6 +2993,8 @@ var Student = (function () {
       live.offset = d.now - Date.now();
       showMessages(d.messages);
       applyExamList(d);
+      // ครูเพิ่งประกาศคะแนน: โหลดผลมาแสดง (ไม่รบกวนระหว่างทำข้อสอบ)
+      if (d.ann && !X && atHome && !$('#modal .res') && Date.now() - (live.annAt || 0) > 45000) { live.annAt = Date.now(); home(); return schedule(live.sec * 1000); }
       if (X) applyToExam(d);
       else if (atHome && homeData && signature() !== homeSignature) renderHome();
       schedule(live.sec * 1000 * (0.8 + Math.random() * 0.4));
@@ -3013,7 +3093,8 @@ var Student = (function () {
   /* ---------- ระบบป้องกันการทุจริต ---------- */
 
   var REASONS = {
-    hidden: 'สลับแอป/แท็บ ย่อหน้าต่าง หรือปิดหน้าจอ', blur: 'ออกจากหน้าสอบไปใช้หน้าต่างอื่น', fullscreen: 'ออกจากโหมดเต็มจอ',
+    hidden: 'หน้าสอบถูกซ่อนนานเกิน 1 วินาที (สลับแอป/แท็บ ย่อหน้าต่าง หรือหน้าจอดับ)',
+    blur: 'หน้าสอบไม่ได้อยู่ด้านหน้านานเกิน 2 วินาที (เปิดหน้าต่าง/แอปอื่น หรือมีสิ่งเด้งทับ)', fullscreen: 'ออกจากโหมดเต็มจอ',
     split: 'ย่อหน้าต่างหรือแบ่งหน้าจอ', print: 'สั่งพิมพ์ข้อสอบ', screenshot: 'กดปุ่มจับภาพหน้าจอ'
   };
   // iPhone/iPad: โหมดเต็มจอของเว็บใช้งานร่วมกับการพิมพ์คำตอบได้ไม่ดี จึงไม่บังคับ
@@ -3126,7 +3207,8 @@ var Student = (function () {
       } else {
         var left = limit ? Math.max(0, limit - (X.g.n - X.g.base + pendingCount())) : 0;
         body = '<h2>ตรวจพบการออกจากหน้าสอบ</h2><p>' + esc(REASONS[type] || '') + '</p><p><strong>ครั้งที่ ' + total + '</strong> · ครูเห็นข้อมูลนี้' +
-          (limit ? ' · อีก ' + left + ' ครั้ง ข้อสอบจะถูกล็อก' : '') + '</p>';
+          (limit ? ' · อีก ' + left + ' ครั้ง ข้อสอบจะถูกล็อก' : '') + '</p>' +
+          '<p class="muted">ถ้าคุณไม่ได้ออกเอง เช่น มีสายเรียกเข้าหรือแจ้งเตือนเด้งทับ ให้แจ้งครู ครูเห็นประเภทและเวลาของเหตุการณ์ และปลดล็อกให้ได้</p>';
       }
       html = '<div class="shade"><div class="box center" role="alertdialog" aria-modal="true">' + body + '<div class="timer" id="guardTimer"></div>' +
         (locked ? '' : '<button class="primary big" style="margin-top:1rem" data-act="stu.unshield">' + (type === 'start' ? 'เข้าสู่โหมดเต็มจอ' : 'กลับเข้าสู่ข้อสอบ') + '</button>') + '</div></div>';
@@ -3182,11 +3264,33 @@ var Student = (function () {
 
   function veil(on) { document.body.classList.toggle('veil', on); }
 
+  var HIDDEN_GRACE = 1200; // ซ่อนสั้นกว่านี้ (แจ้งเตือนแวบเดียว จอกะพริบ) ไม่นับ
+  var BLUR_GRACE = 2500;   // หน้าต่างเสียโฟกัสสั้นกว่านี้ไม่นับ
+
+  /** ยืนยันแล้วว่าหน้าสอบถูกซ่อนจริง (นานพอ) */
+  function countHidden() {
+    var me = X;
+    if (!me || !me.hiddenAt || me.hiddenCounted || me.unloading) return;
+    me.hiddenCounted = true;
+    leave('hidden');
+  }
+
   function onVisibility() {
     if (!X) return;
     if (document.hidden) {
-      if (!X.unloading) leave('hidden');
+      if (X.unloading || X.hiddenAt) return;
+      var me = X;
+      me.hiddenAt = Date.now();
+      me.hiddenCounted = false;
+      veil(true); // ซ่อนเนื้อหาทันที แต่ยังไม่นับจนกว่าจะซ่อนนานพอ
+      clearTimeout(me.hiddenTimer);
+      me.hiddenTimer = setTimeout(countHidden, HIDDEN_GRACE);
     } else {
+      clearTimeout(X.hiddenTimer);
+      // เครื่องที่หยุดตัวจับเวลาตอนซ่อน: ตรวจจากเวลาที่ผ่านไปจริงตอนกลับมา
+      if (X.hiddenAt && Date.now() - X.hiddenAt >= HIDDEN_GRACE) countHidden();
+      X.hiddenAt = 0;
+      X.hiddenCounted = false;
       X.away = false;
       keepAwake();
       if (document.hasFocus()) veil(false);
@@ -3200,9 +3304,10 @@ var Student = (function () {
     clearTimeout(me.blurTimer);
     me.blurTimer = setTimeout(function () {
       if (X !== me || me.unloading) return;
-      if (!document.hasFocus()) leave('blur');
-      else veil(false);
-    }, 800);
+      if (document.hasFocus()) return veil(false);
+      if (document.hidden) return; // กรณีซ่อนทั้งหน้า ให้ตัวตรวจ "ซ่อน" ตัดสิน
+      leave('blur');
+    }, BLUR_GRACE);
   }
 
   function onFocus() {
@@ -3765,7 +3870,7 @@ var Admin = (function () {
   var teachers = null;         // บัญชีครู (แอดมินเท่านั้น)
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 5;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 6;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -3903,7 +4008,7 @@ var Admin = (function () {
       });
   }
 
-  window.addEventListener('beforeunload', function (e) { if (self.dirty) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', function (e) { if (self.dirty || scoreBusy) { e.preventDefault(); e.returnValue = ''; } });
 
   App.actions['adm.reload'] = function () { self.home(); };
   App.actions['adm.tab'] = function (el) {
@@ -4266,6 +4371,9 @@ var Admin = (function () {
       '<div class="field"><div class="row between qhead"><strong>คำถาม</strong>' + imageButton(i) + '</div>' +
       '<textarea data-q="' + i + '" data-qf="text" aria-label="คำถาม">' + esc(q.text) + '</textarea>' + imageSlot(i) + '</div>' +
       body +
+      '<details class="qmeta"' + (q.indicator || (q.ioc !== undefined && q.ioc !== null && q.ioc !== '') ? ' open' : '') + '><summary>ตัวชี้วัด / IOC (ใช้ในรายงานวิเคราะห์ข้อสอบ ไม่บังคับ)</summary><div class="row">' +
+      '<label class="field" style="flex:1;min-width:12rem">ตัวชี้วัด<input type="text" maxlength="120" data-q="' + i + '" data-qf="indicator" value="' + esc(q.indicator || '') + '" placeholder="เช่น ว 4.2 ม.4-6/1 (หลายตัวคั่นด้วย ;)"></label>' +
+      '<label class="field">IOC ของข้อนี้<input type="number" min="-1" max="1" step="0.01" data-q="' + i + '" data-qf="ioc" value="' + esc(q.ioc === undefined || q.ioc === null ? '' : q.ioc) + '" style="width:7rem" placeholder="0.00-1.00"></label></div></details>' +
       '<div class="row between" style="margin-top:.75rem"><button data-act="adm.stepQ"' + a + ' data-d="-1"' + (i === 0 ? ' disabled' : '') + '>‹ ข้อก่อนหน้า</button>' +
       '<button data-act="adm.openQ"' + a + '>ย่อข้อนี้</button>' +
       '<button class="primary" data-act="adm.stepQ"' + a + ' data-d="1"' + (i === end ? ' disabled' : '') + '>ข้อถัดไป ›</button></div></div>';
@@ -5142,17 +5250,18 @@ var Admin = (function () {
       var a = ' data-sid="' + esc(r.id) + '"';
       return '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.id) + '</td><td>' + esc(r.name) + '</td><td>' + esc(roomKey(r)) + '</td>' +
         '<td><span class="badge ' + cls + '">' + statusText(r) + '</span>' + guardBadges(r) + '</td>' +
-        '<td><strong>' + (r.score === null ? '-' : r.score + ' / ' + r.max) + '</strong>' + (r.status === 'submitted' && r.pending ? ' <span class="badge warn">รอตรวจ ' + r.pending + ' ข้อ</span>' : '') + '</td>' +
+        '<td><strong>' + (r.score === null ? '-' : r.score + ' / ' + r.max) + '</strong>' + (r.status === 'submitted' && r.pending ? ' <span class="badge warn">รอตรวจ ' + r.pending + ' ข้อ</span>' : '') + (r.announced ? ' <span class="badge ok">ประกาศแล้ว' + (r.seen ? ' · เห็นแล้ว' : '') + '</span>' : '') + '</td>' +
         '<td>' + (r.status === 'none' ? '' : r.log.length ? '<button class="small' + (r.violations ? ' danger' : '') + '" data-act="adm.log"' + a + '>' + r.violations + ' ครั้ง</button>' : r.violations) + '</td>' +
         '<td>' + (r.status === 'none' ? '' : r.pasteBlocks) + '</td>' +
         '<td style="white-space:nowrap">' + (r.status !== 'doing' ? '' : r.locked ? '<button class="small primary" data-act="adm.unlock"' + a + '>ปลดล็อก</button> ' : '<button class="small" data-act="adm.lock"' + a + '>ล็อก</button> ') +
         '<button class="small" data-act="adm.msgOne"' + a + '>ส่งข้อความ</button> ' +
+        (r.status === 'submitted' ? '<button class="small" data-act="adm.annRow"' + a + '>' + (r.announced ? 'ยกเลิกประกาศ' : 'ประกาศคะแนน') + '</button> ' : '') +
         (r.status === 'none' ? '' : '<button class="small" data-act="adm.view"' + a + '>ดู/ตรวจ</button> <button class="small danger" data-act="adm.resetAtt"' + a + '>ให้สอบใหม่</button>') + '</td></tr>';
     }).join('');
     $('#resBody').innerHTML = lockedPanel() + '<div class="card"><div class="row between"><div class="row">' +
       '<select id="resRoom" style="width:auto"><option value="">ทุกห้อง</option>' + Object.keys(rooms).map(function (r) { return '<option value="' + esc(r) + '"' + (res.room === r ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
       '<span>ส่งแล้ว ' + scores.length + ' / ' + rows.length + ' คน · เฉลี่ย ' + avg + ' · สูงสุด ' + (scores.length ? Math.max.apply(null, scores) : '-') + ' · ต่ำสุด ' + (scores.length ? Math.min.apply(null, scores) : '-') + '</span></div>' +
-      '<div class="row"><span class="badge ok">อัปเดตอัตโนมัติ</span><button data-act="adm.refreshRes">รีเฟรช</button><button data-act="adm.regrade">ตรวจคะแนนใหม่</button>' +
+      '<div class="row"><span class="badge ok">อัปเดตอัตโนมัติ</span><button data-act="adm.refreshRes">รีเฟรช</button><button data-act="adm.regrade">ตรวจคะแนนใหม่</button><button data-act="adm.annAll">ประกาศคะแนน</button><button data-act="adm.report">พิมพ์รายงาน</button>' +
       '<button class="danger" data-act="adm.force">สั่งส่งทุกคนที่กำลังสอบ</button><button class="primary" data-act="adm.csvRes">ดาวน์โหลดคะแนน CSV</button></div></div>' + pages +
       '<div class="table-wrap"><table><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ห้อง</th><th>สถานะ</th><th>คะแนน</th><th>ออกจากหน้าสอบ</th><th>พยายามวาง</th><th></th></tr></thead><tbody>' +
       (body || '<tr><td colspan="9" class="center muted">ไม่มีนักเรียนในห้องที่กำหนด</td></tr>') + '</tbody></table></div>' + pages + '</div>';
@@ -5179,45 +5288,626 @@ var Admin = (function () {
     modal({ title: 'ให้สอบใหม่', danger: true, ok: 'ลบและให้สอบใหม่', body: '<p>ลบคำตอบและคะแนนของรหัส ' + esc(sid) + ' ในชุดนี้ นักเรียนจะเริ่มสอบใหม่ได้</p>' })
       .then(function (ok) { if (ok) api('resetAttempt', { examId: res.examId, studentId: sid }).then(loadResults).catch(showError); });
   };
-  App.actions['adm.view'] = function (el) {
-    var sid = el.dataset.sid, examId = res.examId;
-    api('getAttempt', { examId: examId, studentId: sid }, { retries: 2 }).then(function (d) {
-      var canGrade = d.status === 'submitted';
-      var body = '<p><strong>คะแนน ' + d.score + ' / ' + d.max + '</strong>' + (canGrade ? '' : ' <span class="badge warn">ยังไม่ส่ง (คะแนนชั่วคราว)</span>') + '</p>' +
-        d.items.map(function (it, i) {
-          var q = it.question;
-          var picture = function (url) { return url ? '<img class="thumb" alt="รูป" src="' + esc(url) + '">' : ''; };
-          var choice = function (id) {
-            var c = (q.choices || []).filter(function (c) { return c.id === id; })[0];
-            return c ? esc(c.text) + picture(c.image) : '';
-          };
-          var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : q.type === 'choice' ? choice(it.answer) : esc(it.answer);
-          var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">ครูตรวจเอง</span>');
-          return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' + picture(q.image) +
-            '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' +
-            '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
-            (it.pending ? ' <span class="badge warn">รอตรวจ</span>' : '') + '</div></div>';
-        }).join('');
-      var answered = modal({ title: 'รหัส ' + sid, wide: true, body: '<div class="attPager"></div>' + body + '<div class="attPager"></div>', ok: canGrade ? 'บันทึกคะแนน' : false, cancel: 'ปิด' });
-      // ซ่อน/แสดงทีละหน้า ช่องคะแนนทุกหน้ายังอยู่ครบตอนกดบันทึก
-      var showPage = function (p) {
-        $all('#modal .att-item').forEach(function (card, n) { card.hidden = Math.floor(n / PAGE_SIZE) !== p; });
-        var html = pager('attempt', d.items.length, p, function (next) { showPage(next); $('#modal .box').scrollTop = 0; });
-        $all('#modal .attPager').forEach(function (el) { el.innerHTML = html; });
-      };
-      showPage(0);
-      answered.then(function (box) {
-        if (!box) return;
-        var changed = {}, n = 0;
-        $all('.manual', box).forEach(function (input) {
-          if (input.value === '') return;
-          if (input.dataset.pending === '1' || Number(input.value) !== Number(input.dataset.old)) { changed[input.dataset.qid] = Number(input.value); n++; }
-        });
-        if (!n) return;
-        api('saveManual', { examId: examId, studentId: sid, scores: changed }, { retries: 2 }).then(function (r) { toast('บันทึกคะแนนแล้ว: ' + r.score, 'ok'); loadResults(); }).catch(showError);
+  var scoreBusy = 0; // จำนวนหน้าตรวจที่ยังมีคะแนนรอบันทึก (กันปิดหน้าต่างก่อนบันทึกเสร็จ)
+
+  /* ===================== ตรวจข้อสอบรายคน (เลื่อนคนถัดไปได้) ===================== */
+
+  var vw = null; // สถานะหน้าตรวจที่เปิดอยู่
+
+  function viewTitle(r) {
+    return '<strong>' + esc(r.name || r.id) + '</strong> <span class="muted">ชั้น ' + esc(roomKey(r)) + (r.no ? ' · เลขที่ ' + esc(r.no) : '') + ' · รหัส ' + esc(r.id) + '</span>';
+  }
+
+  function navButton(act, label, who, disabled, cls) {
+    return '<button class="' + cls + '" data-act="' + act + '"' + (disabled ? ' disabled' : '') + '>' + label +
+      (who ? '<span class="who"> ' + esc(who.name || who.id) + '</span>' : '') + '</button>';
+  }
+
+  function attemptShell(me, cached) {
+    var r = me.list[me.idx], last = me.list.length - 1;
+    var jump = me.list.map(function (x, i) {
+      return '<option value="' + i + '"' + (i === me.idx ? ' selected' : '') + '>' + esc((x.no ? x.no + '. ' : '') + (x.name || x.id)) + '</option>';
+    }).join('');
+    var top = '<div class="attnav top"><div class="attwho">' + viewTitle(r) + '</div><div class="row">' +
+      navButton('att.prev', '‹ ก่อนหน้า', null, me.idx === 0, '') +
+      '<span class="muted">' + (me.idx + 1) + ' / ' + me.list.length + '</span>' +
+      '<select id="attJump" aria-label="ไปยังนักเรียน" style="width:auto;max-width:14rem">' + jump + '</select>' +
+      navButton('att.next', 'ถัดไป ›', null, me.idx === last, 'primary') +
+      '<button data-act="modal.cancel">ปิด</button></div></div>';
+    var bottom = '<div class="attnav bottom">' +
+      navButton('att.prev', '‹ ก่อนหน้า', me.list[me.idx - 1], me.idx === 0, '') +
+      navButton('att.next', 'ถัดไป', me.list[me.idx + 1], me.idx === last, 'primary') + '</div>';
+    $('#att').innerHTML = top + '<div id="attBody">' + (cached ? '' : '<div class="card"><div class="skel"></div><div class="skel short"></div><div class="skel"></div></div>') + '</div>' + bottom;
+  }
+
+  function closeSaver(me) {
+    if (me && me.saver) { me.saver.close(); me.saver = null; }
+  }
+
+  function showAttempt() {
+    var me = vw;
+    if (!me) return;
+    closeSaver(me);
+    var r = me.list[me.idx], token = ++me.token;
+    var cached = me.cache[r.id] && Date.now() - me.cache[r.id].at < 120000 ? me.cache[r.id] : null;
+    attemptShell(me, !!cached);
+    var box = $('#modal .box');
+    if (box) box.scrollTop = 0;
+    var go = function () {
+      if (cached) { fillAttempt(token); prefetchAttempts(me); return; }
+      api('getAttempt', { examId: me.examId, studentId: r.id }, { quiet: true, retries: 3 }).then(function (d) {
+        me.cache[r.id] = { at: Date.now(), d: d };
+        if (vw === me && me.token === token) fillAttempt(token);
+        prefetchAttempts(me);
+      }).catch(function (e) {
+        if (vw !== me || me.token !== token) return;
+        $('#attBody').innerHTML = '<div class="card center"><p>' + esc(e.message || 'โหลดไม่สำเร็จ') + '</p><button class="primary" data-act="att.retry">ลองใหม่</button></div>';
       });
+    };
+    // ถ้าคนนี้ยังมีคะแนนที่ค้างบันทึกอยู่ รอให้เสร็จก่อนโหลด จะได้ไม่เห็นข้อมูลเก่า
+    var busy = me.saving[r.id];
+    if (busy && busy.busy()) busy.whenIdle(function () { delete me.cache[r.id]; cached = null; if (vw === me && me.token === token) go(); });
+    else go();
+  }
+
+  /** โหลดคนก่อนหน้า/ถัดไปรอไว้ เพื่อให้กดเลื่อนแล้วขึ้นทันที */
+  function prefetchAttempts(me) {
+    [me.idx + 1, me.idx - 1, me.idx + 2].forEach(function (i) {
+      var r = me.list[i];
+      if (!r || me.cache[r.id] || me.fetching[r.id]) return;
+      me.fetching[r.id] = true;
+      api('getAttempt', { examId: me.examId, studentId: r.id }, { quiet: true, retries: 1 }).then(function (d) {
+        delete me.fetching[r.id];
+        if (!me.saving[r.id] || !me.saving[r.id].busy()) me.cache[r.id] = { at: Date.now(), d: d };
+      }).catch(function () { delete me.fetching[r.id]; });
+    });
+  }
+
+  function fillAttempt(token) {
+    var me = vw;
+    if (!me || me.token !== token) return;
+    var r = me.list[me.idx], d = me.cache[r.id].d;
+    var canGrade = d.status === 'submitted';
+    var items = d.items.map(function (it, i) {
+      var q = it.question;
+      var picture = function (url) { return url ? '<img class="thumb" alt="รูป" src="' + esc(url) + '">' : ''; };
+      var choice = function (id) {
+        var c = (q.choices || []).filter(function (c) { return c.id === id; })[0];
+        return c ? esc(c.text) + picture(c.image) : '';
+      };
+      var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : q.type === 'choice' ? choice(it.answer) : esc(it.answer);
+      var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">ครูตรวจเอง</span>');
+      return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' + picture(q.image) +
+        '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' +
+        '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
+        (it.pending ? ' <span class="badge warn pend">รอตรวจ</span>' : '') + ' <span class="sv muted"></span></div></div>';
+    }).join('');
+    $('#attBody').innerHTML = '<div class="row between"><p><strong id="attScore">คะแนน ' + d.score + ' / ' + d.max + '</strong>' +
+      (canGrade ? ' <span class="muted">· แก้คะแนนแล้วบันทึกอัตโนมัติทันที</span>' : ' <span class="badge warn">ยังไม่ส่ง (คะแนนชั่วคราว)</span>') + '</p><div id="attAnn"></div></div>' +
+      '<div class="attPager"></div>' + items + '<div class="attPager"></div>';
+    drawAnnounce(r, canGrade);
+    // ซ่อน/แสดงทีละหน้า ช่องคะแนนทุกหน้ายังอยู่ครบ
+    var showPage = function (p) {
+      $all('#attBody .att-item').forEach(function (card, n) { card.hidden = Math.floor(n / PAGE_SIZE) !== p; });
+      var html = pager('attempt', d.items.length, p, function (next) { showPage(next); $('#modal .box').scrollTop = 0; });
+      $all('#attBody .attPager').forEach(function (el) { el.innerHTML = html; });
+    };
+    showPage(0);
+    if (canGrade) {
+      me.saver = me.saving[r.id] = autoSaveScores($('#attBody'), me.examId, r.id, d, {
+        edit: function () { delete me.cache[r.id]; },
+        total: function (score) { if (me.cache[r.id]) me.cache[r.id].d.score = score; }
+      });
+    }
+  }
+
+  function drawAnnounce(r, canGrade) {
+    var el = $('#attAnn');
+    if (!el) return;
+    if (!canGrade) { el.innerHTML = ''; return; }
+    el.innerHTML = r.announced
+      ? '<span class="badge ok">ประกาศคะแนนแล้ว' + (r.seen ? ' · นักเรียนเห็นแล้ว' : '') + '</span> <button class="small" data-act="att.ann" data-on="1">ประกาศอีกครั้ง</button> <button class="small" data-act="att.ann" data-on="0">ยกเลิกประกาศ</button>'
+      : '<button class="primary" data-act="att.ann" data-on="1">ประกาศคะแนนคนนี้</button>';
+  }
+
+  /** ประกาศหรือยกเลิกประกาศให้นักเรียนตามรายชื่อ */
+  function announce(sids, on) {
+    return api('announce', { examId: res.examId, studentIds: sids, on: on }, { retries: 2 }).then(function (r) {
+      var now = Date.now();
+      sids.forEach(function (sid) {
+        [findRow(sid)].concat(vw ? vw.list.filter(function (x) { return x.id === sid; }) : []).forEach(function (row) {
+          if (!row) return;
+          row.announced = on ? now : 0;
+          row.seen = 0;
+        });
+      });
+      renderResultTable();
+      loadResults(true);
+      return r;
+    });
+  }
+
+  App.actions['att.ann'] = function (el) {
+    var me = vw;
+    if (!me) return;
+    var r = me.list[me.idx], on = el.dataset.on === '1';
+    var pending = me.cache[r.id] && me.cache[r.id].d.items.some(function (it) { return it.pending; });
+    announce([r.id], on).then(function () {
+      toast(on ? 'ประกาศคะแนนให้ ' + (r.name || r.id) + ' แล้ว' + (pending ? ' (ยังมีข้อที่รอตรวจ)' : '') : 'ยกเลิกประกาศแล้ว', 'ok');
+      drawAnnounce(r, true);
     }).catch(showError);
   };
+  App.actions['att.prev'] = function () { moveAttempt(-1); };
+  App.actions['att.next'] = function () { moveAttempt(1); };
+  App.actions['att.retry'] = function () { showAttempt(); };
+
+  function moveAttempt(delta) {
+    var me = vw;
+    if (!me) return;
+    var next = me.idx + delta;
+    if (next < 0 || next >= me.list.length) return;
+    me.idx = next;
+    showAttempt();
+  }
+
+  function openAttempt(sid) {
+    var list = shownResults().filter(function (r) { return r.status !== 'none'; });
+    var idx = list.map(function (r) { return r.id; }).indexOf(sid);
+    if (idx < 0) {
+      var one = findRow(sid);
+      if (!one) return;
+      list = [one];
+      idx = 0;
+    }
+    var me = vw = { list: list, idx: idx, examId: res.examId, token: 0, cache: {}, fetching: {}, saving: {}, saver: null };
+    var closed = modal({ title: 'ตรวจข้อสอบ', wide: true, ok: false, cancel: false, body: '<div id="att"></div>' });
+    var box = $('#modal .box');
+    if (box) box.classList.add('att');
+    showAttempt(); // เปิดหน้าต่างทันที ข้อมูลตามมาเอง
+    closed.then(function () {
+      closeSaver(me);
+      if (vw === me) vw = null;
+      loadResults(true);
+    });
+  }
+
+  App.actions['adm.view'] = function (el) { openAttempt(el.dataset.sid); };
+
+  document.addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'attJump' && vw) {
+      var i = Number(e.target.value);
+      if (i >= 0 && i < vw.list.length && i !== vw.idx) { vw.idx = i; showAttempt(); }
+    }
+  });
+  // Alt + ลูกศรซ้าย/ขวา = ก่อนหน้า/ถัดไป
+  document.addEventListener('keydown', function (e) {
+    if (!vw || !e.altKey) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); moveAttempt(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); moveAttempt(-1); }
+  });
+
+  /** บันทึกคะแนนอัตโนมัติทุกช่องทันทีที่แก้ ไม่ต้องกดปุ่ม ไม่พลาดแม้รีบปิด/เลื่อนไปคนอื่น และลองใหม่เองถ้าเน็ตสะดุด */
+  function autoSaveScores(box, examId, sid, d, hooks) {
+    var dirty = {}, inflight = false, timer = null, retry = null, closed = false, sent = false, counted = false, warned = false, idle = [];
+    var inputs = $all('.manual', box);
+    inputs.forEach(function (i) { i.dataset.saved = i.dataset.pending === '1' ? '' : String(i.dataset.old); });
+
+    function byQid(q) { return inputs.filter(function (i) { return i.dataset.qid === q; })[0]; }
+    function mark(input, cls, text) {
+      var el = input && input.closest('.row') && input.closest('.row').querySelector('.sv');
+      if (!el) return;
+      el.className = 'sv ' + cls;
+      el.textContent = text;
+    }
+    function busy() { return inflight || !!timer || !!retry || Object.keys(dirty).length > 0; }
+    function sync() {
+      var now = busy();
+      if (now !== counted) { scoreBusy += now ? 1 : -1; counted = now; }
+      if (!now) { var cbs = idle; idle = []; cbs.forEach(function (cb) { cb(); }); }
+    }
+    function collect(input) {
+      var v = input.value;
+      if (v === '') { delete dirty[input.dataset.qid]; mark(input, 'muted', ''); return; }
+      var n = Number(v), max = Number(input.max);
+      if (isNaN(n) || n < 0 || n > max) { delete dirty[input.dataset.qid]; mark(input, 'bad', 'ต้องอยู่ระหว่าง 0 ถึง ' + max); return; }
+      if (String(n) === String(Number(input.dataset.saved))) { delete dirty[input.dataset.qid]; if (!inflight) mark(input, 'muted', ''); return; }
+      dirty[input.dataset.qid] = n;
+      hooks.edit();
+      mark(input, 'muted', 'รอบันทึก…');
+    }
+    function finished() {
+      sync();
+      if (closed && sent && !busy()) { sent = false; loadResults(true); }
+    }
+    function flush() {
+      clearTimeout(timer); timer = null;
+      clearTimeout(retry); retry = null;
+      if (inflight) { sync(); return; }
+      var snap = dirty, ids = Object.keys(snap);
+      if (!ids.length) return finished();
+      dirty = {};
+      inflight = true;
+      ids.forEach(function (q) { mark(byQid(q), 'muted', 'กำลังบันทึก…'); });
+      sync();
+      api('saveManual', { examId: examId, studentId: sid, scores: snap }, { quiet: true, retries: 3 }).then(function (r) {
+        inflight = false; sent = true; warned = false;
+        ids.forEach(function (q) {
+          var input = byQid(q);
+          input.dataset.saved = String(snap[q]);
+          input.dataset.pending = '0';
+          var pend = input.closest('.row').querySelector('.pend');
+          if (pend) pend.remove();
+          if (dirty[q] === undefined) mark(input, 'ok', '✓ บันทึกแล้ว');
+        });
+        var total = $('#attScore');
+        if (total && box.contains(total)) total.textContent = 'คะแนน ' + r.score + ' / ' + d.max;
+        hooks.total(r.score);
+        if (Object.keys(dirty).length) flush(); else finished();
+      }).catch(function (err) {
+        inflight = false;
+        ids.forEach(function (q) {
+          if (dirty[q] === undefined) dirty[q] = snap[q];
+          mark(byQid(q), 'bad', 'บันทึกไม่สำเร็จ กำลังลองใหม่…');
+        });
+        if (!warned) { warned = true; showError(err); }
+        retry = setTimeout(flush, 3000); // ลองใหม่เองไม่หยุดจนกว่าจะสำเร็จ
+        sync();
+      });
+    }
+    function later() { clearTimeout(timer); timer = setTimeout(flush, 350); sync(); }
+    function mine(e) { return e.target.classList && e.target.classList.contains('manual'); }
+
+    box.addEventListener('input', function (e) { if (mine(e)) { collect(e.target); later(); } });
+    box.addEventListener('change', function (e) { if (mine(e)) { collect(e.target); flush(); } });
+    box.addEventListener('focusout', function (e) { if (mine(e)) { collect(e.target); flush(); } });
+    return {
+      busy: busy,
+      whenIdle: function (cb) { if (busy()) idle.push(cb); else cb(); },
+      // เลื่อนไปคนอื่นหรือปิดหน้าต่าง: บันทึกที่ค้างอยู่ทันที
+      close: function () { closed = true; inputs.forEach(collect); flush(); finished(); }
+    };
+  }
+
+  /* ===================== ประกาศคะแนน ===================== */
+
+  App.actions['adm.annRow'] = function (el) {
+    var sid = el.dataset.sid, r = findRow(sid);
+    if (!r) return;
+    var on = !r.announced;
+    announce([sid], on).then(function () {
+      toast(on ? 'ประกาศคะแนนให้ ' + (r.name || sid) + ' แล้ว' + (r.pending ? ' (ยังมี ' + r.pending + ' ข้อที่รอตรวจ)' : '') : 'ยกเลิกประกาศแล้ว', 'ok');
+    }).catch(showError);
+  };
+
+  App.actions['adm.annAll'] = function () {
+    var rows = shownResults().filter(function (r) { return r.status === 'submitted'; });
+    var fresh = rows.filter(function (r) { return !r.announced; }).length;
+    var pend = rows.filter(function (r) { return r.pending > 0; }).length;
+    if (!rows.length) return toast('ยังไม่มีผู้ส่งข้อสอบในรายการนี้', 'bad');
+    var radio = function (v, label, on) { return '<label class="check"><input type="radio" name="annMode" value="' + v + '"' + (on ? ' checked' : '') + '>' + label + '</label>'; };
+    modal({
+      title: 'ประกาศคะแนน', ok: 'ตกลง',
+      body: '<p>' + (res.room ? 'ห้อง ' + esc(res.room) : 'ทุกห้อง') + ' · ส่งข้อสอบแล้ว ' + rows.length + ' คน · ประกาศแล้ว ' + (rows.length - fresh) + ' คน</p>' +
+        '<div>' + radio('new', 'ประกาศให้คนที่ยังไม่ได้ประกาศ (' + fresh + ' คน)', fresh > 0) + radio('all', 'ประกาศใหม่ให้ทุกคน (' + rows.length + ' คน) หน้าต่างจะเด้งอีกครั้ง', fresh === 0) + radio('off', 'ยกเลิกการประกาศทั้งหมดในรายการนี้', false) + '</div>' +
+        (pend ? '<div class="note warn">มี ' + pend + ' คนที่ยังมีข้อรอตรวจ คะแนนที่นักเรียนเห็นจะยังไม่รวมข้อเหล่านั้น</div>' : '') +
+        '<p class="muted">นักเรียนจะเห็นหน้าต่างคะแนนของวิชานี้เมื่อเปิดหน้าจออยู่ภายในไม่กี่วินาที หรือเมื่อเข้าสู่ระบบครั้งถัดไป</p>'
+    }).then(function (box) {
+      if (!box) return;
+      var mode = box.querySelector('input[name="annMode"]:checked').value;
+      var list = rows.filter(function (r) { return mode === 'new' ? !r.announced : mode === 'off' ? r.announced : true; });
+      if (!list.length) return toast('ไม่มีรายการที่ต้องทำ', 'bad');
+      announce(list.map(function (r) { return r.id; }), mode !== 'off').then(function (r) {
+        toast((mode === 'off' ? 'ยกเลิกประกาศ ' : 'ประกาศคะแนนแล้ว ') + r.count + ' คน', 'ok');
+      }).catch(showError);
+    });
+  };
+
+  /* ===================== รายงานคะแนน + วิเคราะห์ข้อสอบ ===================== */
+
+  var OPT_LETTERS = ['ก', 'ข', 'ค', 'ง', 'จ', 'ฉ', 'ช', 'ซ', 'ฌ', 'ญ'];
+  var GRADE_LIST = [4, 3.5, 3, 2.5, 2, 1.5, 1];
+  var REP_DEFAULT = { cut: [80, 75, 70, 65, 60, 55, 50], ind: 60 };
+  var rep = null;
+
+  function repLoadOpt() {
+    try {
+      var o = JSON.parse(localStorage.getItem('repOpt') || 'null');
+      if (o && o.cut && o.cut.length === 7 && o.ind > 0) return o;
+    } catch (e) { /* ใช้ค่าเริ่มต้น */ }
+    return JSON.parse(JSON.stringify(REP_DEFAULT));
+  }
+  function repSaveOpt(o) { try { localStorage.setItem('repOpt', JSON.stringify(o)); } catch (e) { /* ไม่เป็นไร */ } }
+
+  function gradeOf(pct, cut) {
+    for (var i = 0; i < 7; i++) if (pct + 1e-9 >= cut[i]) return GRADE_LIST[i];
+    return 0;
+  }
+
+  function sum(a) { return a.reduce(function (s, v) { return s + v; }, 0); }
+  function mean(a) { return a.length ? sum(a) / a.length : null; }
+  function variance(a) {
+    if (a.length < 2) return 0;
+    var m = mean(a);
+    return sum(a.map(function (v) { return (v - m) * (v - m); })) / (a.length - 1);
+  }
+  function pearson(x, y) {
+    var n = x.length, mx = mean(x), my = mean(y), sxy = 0, sxx = 0, syy = 0;
+    for (var i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) * (x[i] - mx); syy += (y[i] - my) * (y[i] - my); }
+    return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null;
+  }
+
+  /** วิเคราะห์ข้อสอบจากคะแนนรายข้อของผู้ที่ส่งข้อสอบแล้ว (ฟังก์ชันล้วน ไม่แตะหน้าจอ) */
+  function analyze(data, rows, opt) {
+    var qs = data.questions;
+    var done = rows.filter(function (r) { return r.status === 'submitted' && r.g; });
+    var n = done.length;
+    var totals = done.map(function (r) { return sum(r.g); });
+    var out = { n: n, items: [], stat: null, alpha: null, grades: [], indicators: [], ioc: { vals: 0, avg: null, pass: 0 }, groups: 0 };
+    if (n) out.stat = { max: Math.max.apply(null, totals), min: Math.min.apply(null, totals), mean: mean(totals), sd: Math.sqrt(variance(totals)) };
+
+    // กลุ่มสูง/ต่ำ 27% สำหรับดูตัวลวง
+    var upper = null, lower = null;
+    if (n >= 4) {
+      var order = totals.map(function (t, i) { return i; }).sort(function (a, b) { return totals[b] - totals[a] || a - b; });
+      var k = Math.max(1, Math.round(n * 0.27));
+      upper = order.slice(0, k);
+      lower = order.slice(n - k);
+      out.groups = k;
+    }
+
+    var colVars = 0;
+    qs.forEach(function (q, j) {
+      var x = done.map(function (r) { return r.g[j]; });
+      var item = { no: j + 1, q: q, p: n ? mean(x) / q.points : null, r: n > 2 ? pearson(x, totals) : null, dist: null, issues: [], level: 'ok' };
+      colVars += variance(x);
+      if (q.type === 'choice') {
+        var cnt = {}, up = {}, low = {};
+        q.choices.forEach(function (c) { cnt[c.id] = 0; up[c.id] = 0; low[c.id] = 0; });
+        var blank = 0;
+        done.forEach(function (r, i) {
+          var a = r.a[j];
+          if (a && cnt[a] !== undefined) cnt[a]++; else blank++;
+        });
+        if (upper) {
+          upper.forEach(function (i) { var a = done[i].a[j]; if (a && up[a] !== undefined) up[a]++; });
+          lower.forEach(function (i) { var a = done[i].a[j]; if (a && low[a] !== undefined) low[a]++; });
+        }
+        var allOk = true;
+        item.dist = q.choices.map(function (c, ci) {
+          var d = { label: OPT_LETTERS[ci] || String(ci + 1), text: c.text, correct: c.id === q.correct, pct: n ? cnt[c.id] / n : 0, up: up[c.id], low: low[c.id], ok: true, why: '' };
+          if (!d.correct && n) {
+            if (d.pct < 0.05) { d.ok = false; d.why = 'เลือก < 5%'; }
+            else if (upper && !(d.low > d.up)) { d.ok = false; d.why = 'กลุ่มเก่งเลือกไม่น้อยกว่ากลุ่มอ่อน'; }
+          }
+          if (!d.ok) allOk = false;
+          return d;
+        });
+        item.blank = n ? blank / n : 0;
+        item.distOk = allOk;
+      }
+      if (item.p === null) { item.level = 'na'; }
+      else {
+        if (item.p < 0.2) item.issues.push('ยากเกินไป');
+        if (item.p > 0.8) item.issues.push('ง่ายเกินไป');
+        if (item.r !== null && item.r < 0.2) item.issues.push(item.r < 0 ? 'อำนาจจำแนกติดลบ (ตรวจเฉลย)' : 'อำนาจจำแนกต่ำ');
+        if (item.dist && !item.distOk) {
+          item.issues.push('ตัวลวง ' + item.dist.filter(function (d) { return !d.ok; }).map(function (d) { return d.label; }).join(',') + ' ใช้ไม่ได้');
+        }
+        item.level = item.r !== null && item.r < 0 ? 'drop' : item.issues.length ? 'fix' : 'ok';
+      }
+      out.items.push(item);
+    });
+
+    var kq = qs.length, vt = variance(totals);
+    if (n >= 2 && kq >= 2 && vt > 0) out.alpha = kq / (kq - 1) * (1 - colVars / vt);
+
+    var cut = opt.cut, counts = {};
+    GRADE_LIST.concat([0]).forEach(function (g) { counts[g] = 0; });
+    done.forEach(function (r) { counts[gradeOf(r.max ? r.score / r.max * 100 : 0, cut)]++; });
+    out.grades = GRADE_LIST.concat([0]).map(function (g) { return { grade: g, n: counts[g], pct: n ? counts[g] / n * 100 : 0 }; });
+
+    var groups = {}, names = [];
+    out.items.forEach(function (it) {
+      String(it.q.indicator || '').split(/[;\n]/).map(function (s) { return s.trim(); }).filter(String).forEach(function (nm) {
+        if (!groups[nm]) { groups[nm] = { name: nm, items: [], got: 0, full: 0 }; names.push(nm); }
+        var g = groups[nm];
+        g.items.push(it.no);
+        g.got += it.p === null ? 0 : it.p * it.q.points * n;
+        g.full += it.q.points * n;
+      });
+    });
+    out.indicators = names.map(function (nm) {
+      var g = groups[nm];
+      g.pct = g.full ? g.got / g.full * 100 : null;
+      g.pass = g.pct !== null && g.pct >= opt.ind;
+      return g;
+    });
+
+    var iocs = qs.filter(function (q) { return q.ioc !== null && q.ioc !== undefined; }).map(function (q) { return q.ioc; });
+    out.ioc = { vals: iocs.length, avg: mean(iocs), pass: iocs.filter(function (v) { return v >= 0.5; }).length };
+    return out;
+  }
+
+  function f2(v) { return v === null || v === undefined || isNaN(v) ? '-' : (Math.round(v * 100) / 100).toFixed(2); }
+  function f1(v) { return v === null || v === undefined || isNaN(v) ? '-' : (Math.round(v * 10) / 10).toFixed(1); }
+  function chip(ok, yes, no) { return '<span class="chip ' + (ok ? 'g' : 'r') + '">' + (ok ? yes : no) + '</span>'; }
+
+  function repRooms() {
+    var rooms = {};
+    res.data.rows.forEach(function (r) { rooms[roomKey(r)] = true; });
+    return Object.keys(rooms).sort(function (a, b) { return a.localeCompare(b, 'th', { numeric: true }); });
+  }
+
+  function repHead(sub) {
+    var school = (App.settings && App.settings.schoolName) || '';
+    var e = res.data.exam;
+    return '<div class="rh"><div class="muted">' + esc(school) + '</div><h2>' + esc(e.subject) + ' — ' + esc(e.title) + '</h2><div>' + sub + '</div></div>';
+  }
+
+  function rosterSheet(room, rows, opt) {
+    var sorted = rows.slice().sort(function (a, b) {
+      return String(a.no).localeCompare(String(b.no), 'th', { numeric: true }) || a.id.localeCompare(b.id, 'th', { numeric: true });
+    });
+    var taken = sorted.filter(function (r) { return r.status === 'submitted'; });
+    var scores = taken.map(function (r) { return r.score; });
+    var absent = sorted.filter(function (r) { return r.status === 'none'; }).length;
+    var body = sorted.map(function (r, i) {
+      var head = '<td class="c">' + esc(r.no) + '</td><td>' + esc(r.id) + '</td><td>' + esc(r.name) + '</td>';
+      if (r.status === 'none') return '<tr>' + head + '<td colspan="4" class="c abs">ขาดสอบ</td><td></td></tr>';
+      if (r.status === 'doing') return '<tr>' + head + '<td colspan="4" class="c warnx">ยังไม่ส่งข้อสอบ</td><td></td></tr>';
+      var pct = r.max ? r.score / r.max * 100 : 0;
+      return '<tr>' + head + '<td class="c">' + r.score + '</td><td class="c">' + r.max + '</td><td class="c">' + f1(pct) + '</td><td class="c">' + gradeOf(pct, opt.cut) + '</td><td>' + (r.pending ? 'รอตรวจ ' + r.pending + ' ข้อ' : '') + '</td></tr>';
+    }).join('');
+    return '<section class="sheet">' + repHead('ห้อง <strong>' + esc(room) + '</strong> · พิมพ์เมื่อ ' + esc(fmtDate(Date.now()))) +
+      '<table><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>คะแนน</th><th>เต็ม</th><th>ร้อยละ</th><th>เกรด</th><th>หมายเหตุ</th></tr></thead><tbody>' + body + '</tbody></table>' +
+      '<p class="sum">นักเรียน ' + sorted.length + ' คน · เข้าสอบ ' + taken.length + ' · <span class="abs">ขาดสอบ ' + absent + '</span> · เฉลี่ย ' + f2(mean(scores)) +
+      ' · สูงสุด ' + (scores.length ? Math.max.apply(null, scores) : '-') + ' · ต่ำสุด ' + (scores.length ? Math.min.apply(null, scores) : '-') + '</p></section>';
+  }
+
+  function analysisSheet(a, scope, opt) {
+    var s = a.stat;
+    if (!a.n) return '<section class="sheet land">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + '<p class="center muted">ยังไม่มีผู้ส่งข้อสอบ</p></section>';
+    var items = a.items;
+    var pOk = items.filter(function (i) { return i.p !== null && i.p >= 0.2 && i.p <= 0.8; }).length;
+    var rOk = items.filter(function (i) { return i.r !== null && i.r >= 0.2; }).length;
+    var ch = items.filter(function (i) { return i.dist; });
+    var dOk = ch.filter(function (i) { return i.distOk; }).length;
+    var quality = '<table class="q"><thead><tr><th>ตัวชี้วัดคุณภาพข้อสอบ</th><th>เกณฑ์</th><th>ผลที่ได้</th><th>สรุป</th></tr></thead><tbody>' +
+      '<tr><td>ความตรงเชิงเนื้อหา (IOC)</td><td>≥ 0.50 ทุกข้อ</td><td>' + (a.ioc.vals ? 'เฉลี่ย ' + f2(a.ioc.avg) + ' · ผ่าน ' + a.ioc.pass + '/' + a.ioc.vals + ' ข้อที่ระบุ (ทั้งฉบับ ' + items.length + ' ข้อ)' : 'ยังไม่ได้ระบุในข้อสอบ') + '</td><td>' + (a.ioc.vals ? chip(a.ioc.pass === a.ioc.vals && a.ioc.vals === items.length, 'ผ่าน', a.ioc.vals < items.length ? 'ระบุไม่ครบ/ไม่ผ่าน' : 'ไม่ผ่านบางข้อ') : '-') + '</td></tr>' +
+      '<tr><td>ค่าความยากง่าย (p)</td><td>0.20 – 0.80</td><td>อยู่ในเกณฑ์ ' + pOk + '/' + items.length + ' ข้อ</td><td>' + chip(pOk === items.length, 'ผ่าน', 'ปรับ ' + (items.length - pOk) + ' ข้อ') + '</td></tr>' +
+      '<tr><td>ค่าอำนาจจำแนก (r)</td><td>≥ 0.20</td><td>อยู่ในเกณฑ์ ' + rOk + '/' + items.length + ' ข้อ</td><td>' + chip(rOk === items.length, 'ผ่าน', 'ปรับ ' + (items.length - rOk) + ' ข้อ') + '</td></tr>' +
+      '<tr><td>ประสิทธิภาพตัวลวง (ปรนัย)</td><td>เลือก ≥ 5% และกลุ่มอ่อนเลือกมากกว่ากลุ่มเก่ง</td><td>' + (ch.length ? 'ผ่านทุกตัวลวง ' + dOk + '/' + ch.length + ' ข้อ' : 'ไม่มีข้อปรนัย') + '</td><td>' + (ch.length ? chip(dOk === ch.length, 'ผ่าน', 'ปรับ ' + (ch.length - dOk) + ' ข้อ') : '-') + '</td></tr>' +
+      '<tr><td>ความเชื่อมั่นทั้งฉบับ (KR-20 / Alpha)</td><td>≥ 0.70</td><td>' + f2(a.alpha) + '</td><td>' + (a.alpha === null ? '-' : chip(a.alpha >= 0.7, 'ผ่าน', 'ต่ำกว่าเกณฑ์')) + '</td></tr></tbody></table>';
+
+    var stat = '<table class="q"><thead><tr><th>จำนวนผู้สอบ</th><th>คะแนนสูงสุด (Max)</th><th>คะแนนต่ำสุด (Min)</th><th>ค่าเฉลี่ย (X̄)</th><th>ส่วนเบี่ยงเบนมาตรฐาน (S.D.)</th></tr></thead><tbody><tr class="c"><td>' + a.n + '</td><td>' + s.max + '</td><td>' + s.min + '</td><td>' + f2(s.mean) + '</td><td>' + f2(s.sd) + '</td></tr></tbody></table>';
+
+    var gradeRows = a.grades.map(function (g, i) {
+      var from = i < 7 ? opt.cut[i] : null;
+      return '<tr><td class="c">' + g.grade + '</td><td class="c">' + (i < 7 ? 'ร้อยละ ' + from + ' ขึ้นไป' : 'ต่ำกว่าร้อยละ ' + opt.cut[6]) + '</td><td class="c">' + g.n + '</td><td class="c">' + f1(g.pct) + '</td><td><div class="bar"><i style="width:' + Math.round(g.pct) + '%"></i></div></td></tr>';
+    }).join('');
+    var grades = '<table class="q"><thead><tr><th>เกรด</th><th>เกณฑ์ (ปรับได้)</th><th>จำนวน (คน)</th><th>ร้อยละ</th><th style="width:30%"></th></tr></thead><tbody>' + gradeRows + '</tbody></table>';
+
+    var itemRows = items.map(function (it) {
+      var pText = it.p === null ? '-' : it.p < 0.2 ? 'ยากเกินไป' : it.p > 0.8 ? 'ง่ายเกินไป' : 'เหมาะสม';
+      var rText = it.r === null ? '-' : it.r < 0 ? 'ติดลบ' : it.r < 0.2 ? 'ต่ำ' : it.r < 0.4 ? 'ใช้ได้' : 'ดี';
+      var dist = it.dist ? it.dist.map(function (d) {
+        return '<span class="op ' + (d.correct ? 'k' : d.ok ? 'g' : 'r') + '" title="' + esc(d.text) + (d.why ? ' · ' + d.why : '') + '">' + d.label + ' ' + Math.round(d.pct * 100) + '%' + (d.correct ? '★' : d.ok ? '✓' : '✗') + '</span>';
+      }).join(' ') : '<span class="muted">อัตนัย</span>';
+      var verdict = it.level === 'ok' ? '<span class="chip g">ใช้ได้ เก็บเข้าคลัง</span>' : it.level === 'drop' ? '<span class="chip r">ตรวจเฉลย/แก้ไขใหม่</span><div class="why">' + esc(it.issues.join(' · ')) + '</div>'
+        : it.level === 'fix' ? '<span class="chip y">ควรปรับปรุง</span><div class="why">' + esc(it.issues.join(' · ')) + '</div>' : '-';
+      return '<tr><td class="c">' + it.no + '</td><td>' + esc(it.q.text.slice(0, 50)) + '</td><td>' + esc(it.q.indicator || '') + '</td><td class="c">' + (it.q.ioc === null || it.q.ioc === undefined ? '-' : f2(it.q.ioc)) + '</td>' +
+        '<td class="c">' + f2(it.p) + '</td><td>' + pText + '</td><td class="c">' + f2(it.r) + '</td><td>' + rText + '</td><td class="dist">' + dist + '</td><td>' + verdict + '</td></tr>';
+    }).join('');
+    var itemTable = '<table class="q items"><thead><tr><th>ข้อ</th><th>คำถาม</th><th>ตัวชี้วัด</th><th>IOC</th><th>p</th><th>ความยากง่าย</th><th>r</th><th>อำนาจจำแนก</th><th>ประสิทธิภาพตัวลวง (★ ถูก ✓ ดี ✗ ไม่ผ่าน)</th><th>สรุป</th></tr></thead><tbody>' + itemRows + '</tbody></table>';
+
+    var ind = a.indicators.length
+      ? '<table class="q"><thead><tr><th>ตัวชี้วัด</th><th>ข้อที่วัด</th><th>ร้อยละความสำเร็จ</th><th>ผล (เกณฑ์ผ่านร้อยละ ' + opt.ind + ')</th></tr></thead><tbody>' + a.indicators.map(function (g) {
+        return '<tr><td>' + esc(g.name) + '</td><td class="c">' + g.items.join(', ') + '</td><td class="c">' + f1(g.pct) + '</td><td>' + chip(g.pass, 'ผ่าน', 'ควรซ่อมเสริม') + '</td></tr>';
+      }).join('') + '</tbody></table>'
+      : '<p class="muted">ยังไม่ได้ระบุตัวชี้วัดในข้อสอบ (ใส่ได้ที่หน้าแก้ไขข้อสอบ ช่อง “ตัวชี้วัด” ของแต่ละข้อ)</p>';
+
+    var fix = items.filter(function (i) { return i.level === 'fix' || i.level === 'drop'; });
+    var weak = a.indicators.filter(function (g) { return !g.pass; });
+    var advice = '<ul class="adv"><li><strong>ซ่อมเสริมนักเรียน:</strong> ' + (weak.length ? 'ตัวชี้วัดที่ควรซ่อมเสริม ได้แก่ ' + esc(weak.map(function (g) { return g.name + ' (' + f1(g.pct) + '%)'; }).join(', ')) : (a.indicators.length ? 'ทุกตัวชี้วัดผ่านเกณฑ์' : 'ยังไม่ได้ระบุตัวชี้วัด จึงสรุปรายตัวชี้วัดไม่ได้')) + '</li>' +
+      '<li><strong>ปรับปรุงข้อสอบ:</strong> ' + (fix.length ? 'ข้อที่ควรปรับปรุงก่อนใช้ปีการศึกษาถัดไป ได้แก่ ข้อ ' + fix.map(function (i) { return i.no; }).join(', ') : 'ทุกข้อผ่านเกณฑ์ เก็บเข้าคลังข้อสอบได้') + '</li>' +
+      '<li><strong>ข้อที่ดี (เก็บเข้าคลังข้อสอบ):</strong> ' + (items.filter(function (i) { return i.level === 'ok'; }).length ? 'ข้อ ' + items.filter(function (i) { return i.level === 'ok'; }).map(function (i) { return i.no; }).join(', ') : 'ไม่มี') + '</li></ul>';
+
+    var note = '<p class="foot">หมายเหตุ: p = สัดส่วนคะแนนเฉลี่ยของข้อ ÷ คะแนนเต็มของข้อ · r = สหสัมพันธ์ระหว่างคะแนนข้อกับคะแนนรวม (point-biserial) · ตัวลวงเทียบกลุ่มสูง/ต่ำ ' + (a.groups ? a.groups + ' คน (27%)' : '(ผู้สอบน้อยเกินไป จึงใช้เกณฑ์ 5% อย่างเดียว)') + ' · S.D. คำนวณแบบ n−1 · IOC ครูระบุเองจากผลประเมินของผู้เชี่ยวชาญก่อนสอบ · ข้อสอบอัตนัยไม่มีตัวลวง</p>';
+
+    return '<section class="sheet land">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) +
+      '<h3>1. คุณภาพของข้อสอบ</h3>' + quality + '<h3>2. ผลสัมฤทธิ์ของนักเรียน</h3>' + stat + '<h4>สัดส่วนผลการเรียน</h4>' + grades +
+      '<h4>ร้อยละความสำเร็จรายตัวชี้วัด</h4>' + ind + '</section>' +
+      '<section class="sheet land">' + repHead('วิเคราะห์รายข้อ · ' + esc(scope)) + '<h3>3. ผลวิเคราะห์รายข้อ</h3>' + itemTable + '<h3>4. สรุปและการนำผลไปพัฒนา</h3>' + advice + note + '</section>';
+  }
+
+  function drawReport() {
+    var el = $('#repSheets');
+    if (!el || !rep) return;
+    var opt = rep.opt;
+    var rooms = rep.room ? [rep.room] : repRooms();
+    var html = '';
+    if (rep.parts.roster) {
+      rooms.forEach(function (room) {
+        html += rosterSheet(room, res.data.rows.filter(function (r) { return roomKey(r) === room; }), opt);
+      });
+    }
+    if (rep.parts.analysis) {
+      if (rep.data) {
+        var rows = rep.data.rows.filter(function (r) { return !rep.room || roomKey(r) === rep.room; });
+        html += analysisSheet(analyze(rep.data, rows, opt), rep.room ? 'ห้อง ' + rep.room : 'ทุกห้อง', opt);
+      } else if (rep.error) {
+        html += '<section class="sheet"><p class="center">' + esc(rep.error) + '</p><p class="center noprint"><button data-act="rep.retry">ลองใหม่</button></p></section>';
+      } else {
+        html += '<section class="sheet"><p class="center muted">กำลังคำนวณวิเคราะห์ข้อสอบ…</p></section>';
+      }
+    }
+    el.innerHTML = html || '<section class="sheet"><p class="center muted">ยังไม่ได้เลือกส่วนที่จะแสดง</p></section>';
+  }
+
+  function fetchAnalysis() {
+    var me = rep;
+    rep.error = '';
+    api('getAnalysis', { examId: me.examId }, { quiet: true, retries: 3 }).then(function (d) {
+      if (rep !== me) return;
+      me.data = d;
+      drawReport();
+    }).catch(function (e) {
+      if (rep !== me) return;
+      me.error = e.message || 'โหลดข้อมูลวิเคราะห์ไม่สำเร็จ';
+      drawReport();
+    });
+  }
+
+  App.actions['rep.retry'] = function () { if (rep) { rep.error = ''; drawReport(); fetchAnalysis(); } };
+  App.actions['rep.print'] = function () { window.print(); };
+  App.actions['rep.close'] = function () {
+    var el = $('#report');
+    if (el) el.remove();
+    rep = null;
+    document.body.classList.remove('reporting');
+  };
+
+  App.actions['adm.report'] = function () {
+    if (!res.data) return;
+    rep = { examId: res.examId, room: res.room || '', opt: repLoadOpt(), parts: { roster: true, analysis: true }, data: null, error: '' };
+    var old = $('#report');
+    if (old) old.remove();
+    var el = document.createElement('div');
+    el.id = 'report';
+    var o = rep.opt;
+    el.innerHTML = '<div class="repbar noprint"><div class="row">' +
+      '<select id="repRoom" aria-label="ห้อง"><option value="">ทุกห้อง (แยกหน้าตามห้อง)</option>' + repRooms().map(function (r) { return '<option value="' + esc(r) + '"' + (rep.room === r ? ' selected' : '') + '>ห้อง ' + esc(r) + '</option>'; }).join('') + '</select>' +
+      '<label class="check"><input type="checkbox" id="repRoster" checked>รายชื่อและคะแนน</label><label class="check"><input type="checkbox" id="repAnalysis" checked>วิเคราะห์ข้อสอบ</label>' +
+      '<details><summary>ตั้งค่าเกณฑ์</summary><div class="repopt"><div>เกณฑ์เกรด (ร้อยละขั้นต่ำ) ' + GRADE_LIST.map(function (g, i) {
+        return '<label>' + g + ' <input type="number" min="0" max="100" class="repCut" data-i="' + i + '" value="' + o.cut[i] + '" style="width:4.2rem"></label>';
+      }).join(' ') + '</div><div><label>เกณฑ์ผ่านตัวชี้วัด (ร้อยละ) <input type="number" min="1" max="100" id="repInd" value="' + o.ind + '" style="width:4.2rem"></label> <button class="small" data-act="rep.reset">ค่าเริ่มต้น</button></div></div></details>' +
+      '</div><div class="row"><button class="primary" data-act="rep.print">พิมพ์ / บันทึก PDF</button><button data-act="rep.close">ปิด</button></div></div><div id="repSheets"></div>';
+    document.body.appendChild(el);
+    document.body.classList.add('reporting');
+    el.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!rep) return;
+      if (t.id === 'repRoom') rep.room = t.value;
+      else if (t.id === 'repRoster') rep.parts.roster = t.checked;
+      else if (t.id === 'repAnalysis') rep.parts.analysis = t.checked;
+      else if (t.classList.contains('repCut')) { var v = Number(t.value); if (!isNaN(v) && v >= 0 && v <= 100) rep.opt.cut[Number(t.dataset.i)] = v; repSaveOpt(rep.opt); }
+      else if (t.id === 'repInd') { var w = Number(t.value); if (w > 0 && w <= 100) rep.opt.ind = w; repSaveOpt(rep.opt); }
+      else return;
+      drawReport();
+    });
+    drawReport(); // แสดงรายชื่อและคะแนนทันที ส่วนวิเคราะห์ตามมาเมื่อโหลดเสร็จ
+    fetchAnalysis();
+  };
+  App.actions['rep.reset'] = function () {
+    if (!rep) return;
+    rep.opt = JSON.parse(JSON.stringify(REP_DEFAULT));
+    repSaveOpt(rep.opt);
+    $all('#report .repCut').forEach(function (i) { i.value = rep.opt.cut[Number(i.dataset.i)]; });
+    $('#repInd').value = rep.opt.ind;
+    drawReport();
+  };
+  document.addEventListener('keydown', function (e) { if (rep && e.key === 'Escape') App.actions['rep.close'](); });
+  App.analyze = analyze; // ใช้ทดสอบ
 
   /* ===================== ส่งข้อความ ===================== */
 
