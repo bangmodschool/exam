@@ -4371,9 +4371,6 @@ var Admin = (function () {
       '<div class="field"><div class="row between qhead"><strong>คำถาม</strong>' + imageButton(i) + '</div>' +
       '<textarea data-q="' + i + '" data-qf="text" aria-label="คำถาม">' + esc(q.text) + '</textarea>' + imageSlot(i) + '</div>' +
       body +
-      '<details class="qmeta"' + (q.indicator || (q.ioc !== undefined && q.ioc !== null && q.ioc !== '') ? ' open' : '') + '><summary>ตัวชี้วัด / IOC (ใช้ในรายงานวิเคราะห์ข้อสอบ ไม่บังคับ)</summary><div class="row">' +
-      '<label class="field" style="flex:1;min-width:12rem">ตัวชี้วัด<input type="text" maxlength="120" data-q="' + i + '" data-qf="indicator" value="' + esc(q.indicator || '') + '" placeholder="เช่น ว 4.2 ม.4-6/1 (หลายตัวคั่นด้วย ;)"></label>' +
-      '<label class="field">IOC ของข้อนี้<input type="number" min="-1" max="1" step="0.01" data-q="' + i + '" data-qf="ioc" value="' + esc(q.ioc === undefined || q.ioc === null ? '' : q.ioc) + '" style="width:7rem" placeholder="0.00-1.00"></label></div></details>' +
       '<div class="row between" style="margin-top:.75rem"><button data-act="adm.stepQ"' + a + ' data-d="-1"' + (i === 0 ? ' disabled' : '') + '>‹ ข้อก่อนหน้า</button>' +
       '<button data-act="adm.openQ"' + a + '>ย่อข้อนี้</button>' +
       '<button class="primary" data-act="adm.stepQ"' + a + ' data-d="1"' + (i === end ? ' disabled' : '') + '>ข้อถัดไป ›</button></div></div>';
@@ -5605,23 +5602,7 @@ var Admin = (function () {
   /* ===================== รายงานคะแนน + วิเคราะห์ข้อสอบ ===================== */
 
   var OPT_LETTERS = ['ก', 'ข', 'ค', 'ง', 'จ', 'ฉ', 'ช', 'ซ', 'ฌ', 'ญ'];
-  var GRADE_LIST = [4, 3.5, 3, 2.5, 2, 1.5, 1];
-  var REP_DEFAULT = { cut: [80, 75, 70, 65, 60, 55, 50], ind: 60 };
   var rep = null;
-
-  function repLoadOpt() {
-    try {
-      var o = JSON.parse(localStorage.getItem('repOpt') || 'null');
-      if (o && o.cut && o.cut.length === 7 && o.ind > 0) return o;
-    } catch (e) { /* ใช้ค่าเริ่มต้น */ }
-    return JSON.parse(JSON.stringify(REP_DEFAULT));
-  }
-  function repSaveOpt(o) { try { localStorage.setItem('repOpt', JSON.stringify(o)); } catch (e) { /* ไม่เป็นไร */ } }
-
-  function gradeOf(pct, cut) {
-    for (var i = 0; i < 7; i++) if (pct + 1e-9 >= cut[i]) return GRADE_LIST[i];
-    return 0;
-  }
 
   function sum(a) { return a.reduce(function (s, v) { return s + v; }, 0); }
   function mean(a) { return a.length ? sum(a) / a.length : null; }
@@ -5637,12 +5618,12 @@ var Admin = (function () {
   }
 
   /** วิเคราะห์ข้อสอบจากคะแนนรายข้อของผู้ที่ส่งข้อสอบแล้ว (ฟังก์ชันล้วน ไม่แตะหน้าจอ) */
-  function analyze(data, rows, opt) {
+  function analyze(data, rows) {
     var qs = data.questions;
     var done = rows.filter(function (r) { return r.status === 'submitted' && r.g; });
     var n = done.length;
     var totals = done.map(function (r) { return sum(r.g); });
-    var out = { n: n, items: [], stat: null, alpha: null, grades: [], indicators: [], ioc: { vals: 0, avg: null, pass: 0 }, groups: 0 };
+    var out = { n: n, items: [], stat: null, alpha: null, bands: [], groups: 0 };
     if (n) out.stat = { max: Math.max.apply(null, totals), min: Math.min.apply(null, totals), mean: mean(totals), sd: Math.sqrt(variance(totals)) };
 
     // กลุ่มสูง/ต่ำ 27% สำหรับดูตัวลวง
@@ -5701,30 +5682,11 @@ var Admin = (function () {
     var kq = qs.length, vt = variance(totals);
     if (n >= 2 && kq >= 2 && vt > 0) out.alpha = kq / (kq - 1) * (1 - colVars / vt);
 
-    var cut = opt.cut, counts = {};
-    GRADE_LIST.concat([0]).forEach(function (g) { counts[g] = 0; });
-    done.forEach(function (r) { counts[gradeOf(r.max ? r.score / r.max * 100 : 0, cut)]++; });
-    out.grades = GRADE_LIST.concat([0]).map(function (g) { return { grade: g, n: counts[g], pct: n ? counts[g] / n * 100 : 0 }; });
-
-    var groups = {}, names = [];
-    out.items.forEach(function (it) {
-      String(it.q.indicator || '').split(/[;\n]/).map(function (s) { return s.trim(); }).filter(String).forEach(function (nm) {
-        if (!groups[nm]) { groups[nm] = { name: nm, items: [], got: 0, full: 0 }; names.push(nm); }
-        var g = groups[nm];
-        g.items.push(it.no);
-        g.got += it.p === null ? 0 : it.p * it.q.points * n;
-        g.full += it.q.points * n;
-      });
+    var edges = [[80, 101, 'ร้อยละ 80 ขึ้นไป'], [70, 80, 'ร้อยละ 70–79'], [60, 70, 'ร้อยละ 60–69'], [50, 60, 'ร้อยละ 50–59'], [-1, 50, 'ต่ำกว่าร้อยละ 50']];
+    out.bands = edges.map(function (e) {
+      var c = done.filter(function (r) { var pc = r.max ? r.score / r.max * 100 : 0; return pc >= e[0] && pc < e[1]; }).length;
+      return { label: e[2], n: c, pct: n ? c / n * 100 : 0 };
     });
-    out.indicators = names.map(function (nm) {
-      var g = groups[nm];
-      g.pct = g.full ? g.got / g.full * 100 : null;
-      g.pass = g.pct !== null && g.pct >= opt.ind;
-      return g;
-    });
-
-    var iocs = qs.filter(function (q) { return q.ioc !== null && q.ioc !== undefined; }).map(function (q) { return q.ioc; });
-    out.ioc = { vals: iocs.length, avg: mean(iocs), pass: iocs.filter(function (v) { return v >= 0.5; }).length };
     return out;
   }
 
@@ -5744,7 +5706,7 @@ var Admin = (function () {
     return '<div class="rh"><div class="muted">' + esc(school) + '</div><h2>' + esc(e.subject) + ' — ' + esc(e.title) + '</h2><div>' + sub + '</div></div>';
   }
 
-  function rosterSheet(room, rows, opt) {
+  function rosterSheet(room, rows) {
     var sorted = rows.slice().sort(function (a, b) {
       return String(a.no).localeCompare(String(b.no), 'th', { numeric: true }) || a.id.localeCompare(b.id, 'th', { numeric: true });
     });
@@ -5753,18 +5715,18 @@ var Admin = (function () {
     var absent = sorted.filter(function (r) { return r.status === 'none'; }).length;
     var body = sorted.map(function (r, i) {
       var head = '<td class="c">' + esc(r.no) + '</td><td>' + esc(r.id) + '</td><td>' + esc(r.name) + '</td>';
-      if (r.status === 'none') return '<tr>' + head + '<td colspan="4" class="c abs">ขาดสอบ</td><td></td></tr>';
-      if (r.status === 'doing') return '<tr>' + head + '<td colspan="4" class="c warnx">ยังไม่ส่งข้อสอบ</td><td></td></tr>';
+      if (r.status === 'none') return '<tr>' + head + '<td colspan="3" class="c abs">ขาดสอบ</td><td></td></tr>';
+      if (r.status === 'doing') return '<tr>' + head + '<td colspan="3" class="c warnx">ยังไม่ส่งข้อสอบ</td><td></td></tr>';
       var pct = r.max ? r.score / r.max * 100 : 0;
-      return '<tr>' + head + '<td class="c">' + r.score + '</td><td class="c">' + r.max + '</td><td class="c">' + f1(pct) + '</td><td class="c">' + gradeOf(pct, opt.cut) + '</td><td>' + (r.pending ? 'รอตรวจ ' + r.pending + ' ข้อ' : '') + '</td></tr>';
+      return '<tr>' + head + '<td class="c">' + r.score + '</td><td class="c">' + r.max + '</td><td class="c">' + f1(pct) + '</td><td>' + (r.pending ? 'รอตรวจ ' + r.pending + ' ข้อ' : '') + '</td></tr>';
     }).join('');
     return '<section class="sheet">' + repHead('ห้อง <strong>' + esc(room) + '</strong> · พิมพ์เมื่อ ' + esc(fmtDate(Date.now()))) +
-      '<table><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>คะแนน</th><th>เต็ม</th><th>ร้อยละ</th><th>เกรด</th><th>หมายเหตุ</th></tr></thead><tbody>' + body + '</tbody></table>' +
+      '<table><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>คะแนน</th><th>เต็ม</th><th>ร้อยละ</th><th>หมายเหตุ</th></tr></thead><tbody>' + body + '</tbody></table>' +
       '<p class="sum">นักเรียน ' + sorted.length + ' คน · เข้าสอบ ' + taken.length + ' · <span class="abs">ขาดสอบ ' + absent + '</span> · เฉลี่ย ' + f2(mean(scores)) +
       ' · สูงสุด ' + (scores.length ? Math.max.apply(null, scores) : '-') + ' · ต่ำสุด ' + (scores.length ? Math.min.apply(null, scores) : '-') + '</p></section>';
   }
 
-  function analysisSheet(a, scope, opt) {
+  function analysisSheet(a, scope) {
     var s = a.stat;
     if (!a.n) return '<section class="sheet land">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + '<p class="center muted">ยังไม่มีผู้ส่งข้อสอบ</p></section>';
     var items = a.items;
@@ -5773,7 +5735,6 @@ var Admin = (function () {
     var ch = items.filter(function (i) { return i.dist; });
     var dOk = ch.filter(function (i) { return i.distOk; }).length;
     var quality = '<table class="q"><thead><tr><th>ตัวชี้วัดคุณภาพข้อสอบ</th><th>เกณฑ์</th><th>ผลที่ได้</th><th>สรุป</th></tr></thead><tbody>' +
-      '<tr><td>ความตรงเชิงเนื้อหา (IOC)</td><td>≥ 0.50 ทุกข้อ</td><td>' + (a.ioc.vals ? 'เฉลี่ย ' + f2(a.ioc.avg) + ' · ผ่าน ' + a.ioc.pass + '/' + a.ioc.vals + ' ข้อที่ระบุ (ทั้งฉบับ ' + items.length + ' ข้อ)' : 'ยังไม่ได้ระบุในข้อสอบ') + '</td><td>' + (a.ioc.vals ? chip(a.ioc.pass === a.ioc.vals && a.ioc.vals === items.length, 'ผ่าน', a.ioc.vals < items.length ? 'ระบุไม่ครบ/ไม่ผ่าน' : 'ไม่ผ่านบางข้อ') : '-') + '</td></tr>' +
       '<tr><td>ค่าความยากง่าย (p)</td><td>0.20 – 0.80</td><td>อยู่ในเกณฑ์ ' + pOk + '/' + items.length + ' ข้อ</td><td>' + chip(pOk === items.length, 'ผ่าน', 'ปรับ ' + (items.length - pOk) + ' ข้อ') + '</td></tr>' +
       '<tr><td>ค่าอำนาจจำแนก (r)</td><td>≥ 0.20</td><td>อยู่ในเกณฑ์ ' + rOk + '/' + items.length + ' ข้อ</td><td>' + chip(rOk === items.length, 'ผ่าน', 'ปรับ ' + (items.length - rOk) + ' ข้อ') + '</td></tr>' +
       '<tr><td>ประสิทธิภาพตัวลวง (ปรนัย)</td><td>เลือก ≥ 5% และกลุ่มอ่อนเลือกมากกว่ากลุ่มเก่ง</td><td>' + (ch.length ? 'ผ่านทุกตัวลวง ' + dOk + '/' + ch.length + ' ข้อ' : 'ไม่มีข้อปรนัย') + '</td><td>' + (ch.length ? chip(dOk === ch.length, 'ผ่าน', 'ปรับ ' + (ch.length - dOk) + ' ข้อ') : '-') + '</td></tr>' +
@@ -5781,11 +5742,10 @@ var Admin = (function () {
 
     var stat = '<table class="q"><thead><tr><th>จำนวนผู้สอบ</th><th>คะแนนสูงสุด (Max)</th><th>คะแนนต่ำสุด (Min)</th><th>ค่าเฉลี่ย (X̄)</th><th>ส่วนเบี่ยงเบนมาตรฐาน (S.D.)</th></tr></thead><tbody><tr class="c"><td>' + a.n + '</td><td>' + s.max + '</td><td>' + s.min + '</td><td>' + f2(s.mean) + '</td><td>' + f2(s.sd) + '</td></tr></tbody></table>';
 
-    var gradeRows = a.grades.map(function (g, i) {
-      var from = i < 7 ? opt.cut[i] : null;
-      return '<tr><td class="c">' + g.grade + '</td><td class="c">' + (i < 7 ? 'ร้อยละ ' + from + ' ขึ้นไป' : 'ต่ำกว่าร้อยละ ' + opt.cut[6]) + '</td><td class="c">' + g.n + '</td><td class="c">' + f1(g.pct) + '</td><td><div class="bar"><i style="width:' + Math.round(g.pct) + '%"></i></div></td></tr>';
+    var bandRows = a.bands.map(function (g) {
+      return '<tr><td>' + g.label + '</td><td class="c">' + g.n + '</td><td class="c">' + f1(g.pct) + '</td><td><div class="bar"><i style="width:' + Math.round(g.pct) + '%"></i></div></td></tr>';
     }).join('');
-    var grades = '<table class="q"><thead><tr><th>เกรด</th><th>เกณฑ์ (ปรับได้)</th><th>จำนวน (คน)</th><th>ร้อยละ</th><th style="width:30%"></th></tr></thead><tbody>' + gradeRows + '</tbody></table>';
+    var grades = '<table class="q"><thead><tr><th>ช่วงคะแนน</th><th>จำนวน (คน)</th><th>ร้อยละของผู้สอบ</th><th style="width:35%"></th></tr></thead><tbody>' + bandRows + '</tbody></table>';
 
     var itemRows = items.map(function (it) {
       var pText = it.p === null ? '-' : it.p < 0.2 ? 'ยากเกินไป' : it.p > 0.8 ? 'ง่ายเกินไป' : 'เหมาะสม';
@@ -5795,46 +5755,39 @@ var Admin = (function () {
       }).join(' ') : '<span class="muted">อัตนัย</span>';
       var verdict = it.level === 'ok' ? '<span class="chip g">ใช้ได้ เก็บเข้าคลัง</span>' : it.level === 'drop' ? '<span class="chip r">ตรวจเฉลย/แก้ไขใหม่</span><div class="why">' + esc(it.issues.join(' · ')) + '</div>'
         : it.level === 'fix' ? '<span class="chip y">ควรปรับปรุง</span><div class="why">' + esc(it.issues.join(' · ')) + '</div>' : '-';
-      return '<tr><td class="c">' + it.no + '</td><td>' + esc(it.q.text.slice(0, 50)) + '</td><td>' + esc(it.q.indicator || '') + '</td><td class="c">' + (it.q.ioc === null || it.q.ioc === undefined ? '-' : f2(it.q.ioc)) + '</td>' +
+      return '<tr><td class="c">' + it.no + '</td><td>' + esc(it.q.text.slice(0, 50)) + '</td>' +
         '<td class="c">' + f2(it.p) + '</td><td>' + pText + '</td><td class="c">' + f2(it.r) + '</td><td>' + rText + '</td><td class="dist">' + dist + '</td><td>' + verdict + '</td></tr>';
     }).join('');
-    var itemTable = '<table class="q items"><thead><tr><th>ข้อ</th><th>คำถาม</th><th>ตัวชี้วัด</th><th>IOC</th><th>p</th><th>ความยากง่าย</th><th>r</th><th>อำนาจจำแนก</th><th>ประสิทธิภาพตัวลวง (★ ถูก ✓ ดี ✗ ไม่ผ่าน)</th><th>สรุป</th></tr></thead><tbody>' + itemRows + '</tbody></table>';
-
-    var ind = a.indicators.length
-      ? '<table class="q"><thead><tr><th>ตัวชี้วัด</th><th>ข้อที่วัด</th><th>ร้อยละความสำเร็จ</th><th>ผล (เกณฑ์ผ่านร้อยละ ' + opt.ind + ')</th></tr></thead><tbody>' + a.indicators.map(function (g) {
-        return '<tr><td>' + esc(g.name) + '</td><td class="c">' + g.items.join(', ') + '</td><td class="c">' + f1(g.pct) + '</td><td>' + chip(g.pass, 'ผ่าน', 'ควรซ่อมเสริม') + '</td></tr>';
-      }).join('') + '</tbody></table>'
-      : '<p class="muted">ยังไม่ได้ระบุตัวชี้วัดในข้อสอบ (ใส่ได้ที่หน้าแก้ไขข้อสอบ ช่อง “ตัวชี้วัด” ของแต่ละข้อ)</p>';
+    var itemTable = '<table class="q items"><thead><tr><th>ข้อ</th><th>คำถาม</th><th>p</th><th>ความยากง่าย</th><th>r</th><th>อำนาจจำแนก</th><th>ประสิทธิภาพตัวลวง (★ ถูก ✓ ดี ✗ ไม่ผ่าน)</th><th>สรุป</th></tr></thead><tbody>' + itemRows + '</tbody></table>';
 
     var fix = items.filter(function (i) { return i.level === 'fix' || i.level === 'drop'; });
-    var weak = a.indicators.filter(function (g) { return !g.pass; });
-    var advice = '<ul class="adv"><li><strong>ซ่อมเสริมนักเรียน:</strong> ' + (weak.length ? 'ตัวชี้วัดที่ควรซ่อมเสริม ได้แก่ ' + esc(weak.map(function (g) { return g.name + ' (' + f1(g.pct) + '%)'; }).join(', ')) : (a.indicators.length ? 'ทุกตัวชี้วัดผ่านเกณฑ์' : 'ยังไม่ได้ระบุตัวชี้วัด จึงสรุปรายตัวชี้วัดไม่ได้')) + '</li>' +
+    var low = items.filter(function (i) { return i.p !== null && i.p < 0.5; });
+    var good = items.filter(function (i) { return i.level === 'ok'; });
+    var advice = '<ul class="adv"><li><strong>ซ่อมเสริมนักเรียน:</strong> ' + (low.length ? 'ข้อที่นักเรียนตอบถูกน้อยกว่าครึ่ง ควรทบทวนเนื้อหาที่เกี่ยวข้อง ได้แก่ ข้อ ' + low.map(function (i) { return i.no + ' (' + f1(i.p * 100) + '%)'; }).join(', ') : 'ทุกข้อนักเรียนตอบถูกตั้งแต่ครึ่งหนึ่งขึ้นไป') + '</li>' +
       '<li><strong>ปรับปรุงข้อสอบ:</strong> ' + (fix.length ? 'ข้อที่ควรปรับปรุงก่อนใช้ปีการศึกษาถัดไป ได้แก่ ข้อ ' + fix.map(function (i) { return i.no; }).join(', ') : 'ทุกข้อผ่านเกณฑ์ เก็บเข้าคลังข้อสอบได้') + '</li>' +
-      '<li><strong>ข้อที่ดี (เก็บเข้าคลังข้อสอบ):</strong> ' + (items.filter(function (i) { return i.level === 'ok'; }).length ? 'ข้อ ' + items.filter(function (i) { return i.level === 'ok'; }).map(function (i) { return i.no; }).join(', ') : 'ไม่มี') + '</li></ul>';
+      '<li><strong>ข้อที่ดี (เก็บเข้าคลังข้อสอบ):</strong> ' + (good.length ? 'ข้อ ' + good.map(function (i) { return i.no; }).join(', ') : 'ไม่มี') + '</li></ul>';
 
-    var note = '<p class="foot">หมายเหตุ: p = สัดส่วนคะแนนเฉลี่ยของข้อ ÷ คะแนนเต็มของข้อ · r = สหสัมพันธ์ระหว่างคะแนนข้อกับคะแนนรวม (point-biserial) · ตัวลวงเทียบกลุ่มสูง/ต่ำ ' + (a.groups ? a.groups + ' คน (27%)' : '(ผู้สอบน้อยเกินไป จึงใช้เกณฑ์ 5% อย่างเดียว)') + ' · S.D. คำนวณแบบ n−1 · IOC ครูระบุเองจากผลประเมินของผู้เชี่ยวชาญก่อนสอบ · ข้อสอบอัตนัยไม่มีตัวลวง</p>';
+    var note = '<p class="foot">หมายเหตุ: p = สัดส่วนคะแนนเฉลี่ยของข้อ ÷ คะแนนเต็มของข้อ · r = สหสัมพันธ์ระหว่างคะแนนข้อกับคะแนนรวม (point-biserial) · ตัวลวงเทียบกลุ่มสูง/ต่ำ ' + (a.groups ? a.groups + ' คน (27%)' : '(ผู้สอบน้อยเกินไป จึงใช้เกณฑ์ 5% อย่างเดียว)') + ' · S.D. คำนวณแบบ n−1 · ข้อสอบอัตนัยไม่มีตัวลวง</p>';
 
     return '<section class="sheet land">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) +
-      '<h3>1. คุณภาพของข้อสอบ</h3>' + quality + '<h3>2. ผลสัมฤทธิ์ของนักเรียน</h3>' + stat + '<h4>สัดส่วนผลการเรียน</h4>' + grades +
-      '<h4>ร้อยละความสำเร็จรายตัวชี้วัด</h4>' + ind + '</section>' +
+      '<h3>1. คุณภาพของข้อสอบ</h3>' + quality + '<h3>2. ผลคะแนนของนักเรียน</h3>' + stat + '<h4>การกระจายคะแนน</h4>' + grades + '</section>' +
       '<section class="sheet land">' + repHead('วิเคราะห์รายข้อ · ' + esc(scope)) + '<h3>3. ผลวิเคราะห์รายข้อ</h3>' + itemTable + '<h3>4. สรุปและการนำผลไปพัฒนา</h3>' + advice + note + '</section>';
   }
 
   function drawReport() {
     var el = $('#repSheets');
     if (!el || !rep) return;
-    var opt = rep.opt;
     var rooms = rep.room ? [rep.room] : repRooms();
     var html = '';
     if (rep.parts.roster) {
       rooms.forEach(function (room) {
-        html += rosterSheet(room, res.data.rows.filter(function (r) { return roomKey(r) === room; }), opt);
+        html += rosterSheet(room, res.data.rows.filter(function (r) { return roomKey(r) === room; }));
       });
     }
     if (rep.parts.analysis) {
       if (rep.data) {
         var rows = rep.data.rows.filter(function (r) { return !rep.room || roomKey(r) === rep.room; });
-        html += analysisSheet(analyze(rep.data, rows, opt), rep.room ? 'ห้อง ' + rep.room : 'ทุกห้อง', opt);
+        html += analysisSheet(analyze(rep.data, rows), rep.room ? 'ห้อง ' + rep.room : 'ทุกห้อง');
       } else if (rep.error) {
         html += '<section class="sheet"><p class="center">' + esc(rep.error) + '</p><p class="center noprint"><button data-act="rep.retry">ลองใหม่</button></p></section>';
       } else {
@@ -5869,18 +5822,14 @@ var Admin = (function () {
 
   App.actions['adm.report'] = function () {
     if (!res.data) return;
-    rep = { examId: res.examId, room: res.room || '', opt: repLoadOpt(), parts: { roster: true, analysis: true }, data: null, error: '' };
+    rep = { examId: res.examId, room: res.room || '', parts: { roster: true, analysis: true }, data: null, error: '' };
     var old = $('#report');
     if (old) old.remove();
     var el = document.createElement('div');
     el.id = 'report';
-    var o = rep.opt;
     el.innerHTML = '<div class="repbar noprint"><div class="row">' +
       '<select id="repRoom" aria-label="ห้อง"><option value="">ทุกห้อง (แยกหน้าตามห้อง)</option>' + repRooms().map(function (r) { return '<option value="' + esc(r) + '"' + (rep.room === r ? ' selected' : '') + '>ห้อง ' + esc(r) + '</option>'; }).join('') + '</select>' +
       '<label class="check"><input type="checkbox" id="repRoster" checked>รายชื่อและคะแนน</label><label class="check"><input type="checkbox" id="repAnalysis" checked>วิเคราะห์ข้อสอบ</label>' +
-      '<details><summary>ตั้งค่าเกณฑ์</summary><div class="repopt"><div>เกณฑ์เกรด (ร้อยละขั้นต่ำ) ' + GRADE_LIST.map(function (g, i) {
-        return '<label>' + g + ' <input type="number" min="0" max="100" class="repCut" data-i="' + i + '" value="' + o.cut[i] + '" style="width:4.2rem"></label>';
-      }).join(' ') + '</div><div><label>เกณฑ์ผ่านตัวชี้วัด (ร้อยละ) <input type="number" min="1" max="100" id="repInd" value="' + o.ind + '" style="width:4.2rem"></label> <button class="small" data-act="rep.reset">ค่าเริ่มต้น</button></div></div></details>' +
       '</div><div class="row"><button class="primary" data-act="rep.print">พิมพ์ / บันทึก PDF</button><button data-act="rep.close">ปิด</button></div></div><div id="repSheets"></div>';
     document.body.appendChild(el);
     document.body.classList.add('reporting');
@@ -5890,21 +5839,11 @@ var Admin = (function () {
       if (t.id === 'repRoom') rep.room = t.value;
       else if (t.id === 'repRoster') rep.parts.roster = t.checked;
       else if (t.id === 'repAnalysis') rep.parts.analysis = t.checked;
-      else if (t.classList.contains('repCut')) { var v = Number(t.value); if (!isNaN(v) && v >= 0 && v <= 100) rep.opt.cut[Number(t.dataset.i)] = v; repSaveOpt(rep.opt); }
-      else if (t.id === 'repInd') { var w = Number(t.value); if (w > 0 && w <= 100) rep.opt.ind = w; repSaveOpt(rep.opt); }
       else return;
       drawReport();
     });
     drawReport(); // แสดงรายชื่อและคะแนนทันที ส่วนวิเคราะห์ตามมาเมื่อโหลดเสร็จ
     fetchAnalysis();
-  };
-  App.actions['rep.reset'] = function () {
-    if (!rep) return;
-    rep.opt = JSON.parse(JSON.stringify(REP_DEFAULT));
-    repSaveOpt(rep.opt);
-    $all('#report .repCut').forEach(function (i) { i.value = rep.opt.cut[Number(i.dataset.i)]; });
-    $('#repInd').value = rep.opt.ind;
-    drawReport();
   };
   document.addEventListener('keydown', function (e) { if (rep && e.key === 'Escape') App.actions['rep.close'](); });
   App.analyze = analyze; // ใช้ทดสอบ
