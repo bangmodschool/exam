@@ -4382,10 +4382,10 @@ var Admin = (function () {
       '<div class="card" id="targetsCard"><h3>ห้องที่เปิดสอบ</h3>' + targetPicker() + '</div>' +
       guardCard() +
       '<div id="questions"></div>' +
-      '<div class="card" id="addCard"><div id="qsets"></div><div class="row">' +
+      '<div class="card" id="addCard"><div class="row">' +
       '<button class="primary" data-act="adm.addQ" data-type="choice">+ คำถามปรนัย</button>' +
       '<button class="primary" data-act="adm.addQ" data-type="text">+ คำถามอัตนัย</button>' +
-      '<button class="ok" data-act="adm.saveExam">บันทึกข้อสอบ</button></div><div id="qtools"></div></div></div>';
+      '<button class="ok" data-act="adm.saveExam">บันทึกข้อสอบ</button></div><div id="qtools"></div><div id="qsets"></div></div></div>';
     renderQuestions();
     $('#editor').addEventListener('input', onEdit);
     $('#editor').addEventListener('change', onEdit);
@@ -4615,7 +4615,7 @@ var Admin = (function () {
   function setsCard() {
     var n = ed.questions.length;
     if (!ed.shuffleQ) return ''; // แสดงเมื่อติ๊ก "สลับลำดับข้อของแต่ละคน" เท่านั้น
-    var head = '<div id="setsCard"><h3><button type="button" class="setstoggle" data-act="adm.toggleSets" aria-expanded="' + setsOpen + '">สลับลำดับข้อ</button></h3>';
+    var head = '<div id="setsCard" class="subsec"><h3><button type="button" class="setstoggle" data-act="adm.toggleSets" aria-expanded="' + setsOpen + '">สลับลำดับข้อ</button></h3>';
     if (!setsOpen) return head + '</div>';
     if (n < 2) return head + '<p class="muted">ต้องมีคำถามอย่างน้อย 2 ข้อ</p></div>';
     setPick.from = Math.max(1, Math.min(setPick.from, n - 1));
