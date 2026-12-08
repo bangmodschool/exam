@@ -3930,7 +3930,7 @@ var Admin = (function () {
   var prefetched = false;
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 13;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 14;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -5488,12 +5488,13 @@ var Admin = (function () {
     if (d.aiProvider === 'none' || !waiting(d)) return;
     var tries = 0;
     (function tick() {
-      if (!vw || vw !== me || me.token !== token || me.list[me.idx] !== r || ++tries > 15) return;
+      if (!vw || vw !== me || me.token !== token || me.list[me.idx] !== r) return;
+      if (++tries > 15) { if (me.cache[r.id]) { me.cache[r.id].d.aiGaveUp = true; fillAttempt(token); } return; }
       api('aiKick', { examId: me.examId }, { quiet: true, retries: 0 }).catch(function () {}).then(function () {
         return api('getAttempt', { examId: me.examId, studentId: r.id }, { quiet: true, retries: 0 });
       }).then(function (nd) {
         if (!vw || vw !== me || me.token !== token || me.list[me.idx] !== r) return;
-        if (!waiting(nd)) {
+        if (!waiting(nd) || nd.aiError) {
           if (me.saver && me.saver.busy()) return; // ครูกำลังพิมพ์คะแนนอยู่ ไม่วาดทับ
           me.cache[r.id] = { at: Date.now(), d: nd };
           if (me.saver) { me.saver.close(); me.saver = null; }
@@ -5508,7 +5509,7 @@ var Admin = (function () {
   function aiNote(it, d) {
     var q = it.question;
     if (q.type === 'choice' || !q.ai) return '';
-    if (!it.ai) return it.pending ? '<div class="aibox">' + (d.aiProvider === 'none' ? 'ยังไม่ได้ตั้งค่า AI — ข้อนี้รอครูให้คะแนน' : 'AI กำลังตรวจ... ผลจะขึ้นเองในไม่กี่วินาที') + '</div>' : '';
+    if (!it.ai) return it.pending ? '<div class="aibox">' + (d.aiProvider === 'none' ? 'ยังไม่ได้ตั้งค่า AI — ข้อนี้รอครูให้คะแนน' : d.aiError ? '<strong>AI ตรวจไม่สำเร็จ:</strong> ' + esc(d.aiError) + '<br>ข้อนี้รอครูให้คะแนน (หลังแก้แล้วเปิดหน้านี้ใหม่ ระบบจะลองใหม่เอง)' : d.aiGaveUp ? 'AI ยังไม่ตอบกลับ เปิดหน้านี้ใหม่เพื่อลองอีกครั้ง หรือให้คะแนนเองได้' : 'AI กำลังตรวจ... ผลจะขึ้นเองในไม่กี่วินาที') + '</div>' : '';
     var by = { r: 'ตรวจตามกฎคำสะกดใกล้เคียง', a: 'AI (Claude)', g: 'AI (Gemini)', c: 'AI ในแชต (ครูนำผลมาใช้)' }[it.ai.s] || 'AI';
     var verdict = it.ai.d === 'y' ? by + ' ตัดสิน: ถูก' : it.ai.d === 'n' ? by + ' ตัดสิน: ผิด' : by + ' ไม่มั่นใจ — รอครูตัดสิน';
     return '<div class="aibox"><strong>' + verdict + '</strong> (ความมั่นใจ ' + Math.round((it.ai.c || 0) * 100) + '%)' +
