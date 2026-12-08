@@ -3123,7 +3123,7 @@ var Student = (function () {
 
   var REASONS = {
     hidden: 'หน้าสอบถูกซ่อนนานเกิน 1 วินาที (สลับแอป/แท็บ ย่อหน้าต่าง หรือหน้าจอดับ)',
-    blur: 'หน้าสอบไม่ได้อยู่ด้านหน้านานเกิน 2 วินาที (เปิดหน้าต่าง/แอปอื่น หรือมีสิ่งเด้งทับ)', fullscreen: 'ออกจากโหมดเต็มจอ',
+    blur: 'หน้าสอบไม่ได้อยู่ด้านหน้านานเกิน 5 วินาที (เปิดหน้าต่าง/แอปอื่น หรือมีสิ่งเด้งทับ)', fullscreen: 'ออกจากโหมดเต็มจอ',
     split: 'ย่อหน้าต่างหรือแบ่งหน้าจอ', print: 'สั่งพิมพ์ข้อสอบ', screenshot: 'กดปุ่มจับภาพหน้าจอ'
   };
   // iPhone/iPad: โหมดเต็มจอของเว็บใช้งานร่วมกับการพิมพ์คำตอบได้ไม่ดี จึงไม่บังคับ
@@ -3192,6 +3192,8 @@ var Student = (function () {
   /** ตรวจพบการออกจากหน้าสอบ: ซ่อนข้อสอบ นับ และแจ้งเซิร์ฟเวอร์ทันที */
   function violation(type) {
     if (!guarding()) return;
+    // กล่องเตือนยังค้างอยู่ = เหตุการณ์เดิม (ข้อสอบถูกซ่อนอยู่แล้ว) ไม่นับซ้ำ
+    if (X.shield) return;
     // เหตุการณ์ที่เกิดพร้อมกันจากการกระทำเดียว นับครั้งเดียว
     if (Date.now() - X.lastViolation < 1500) return;
     X.lastViolation = Date.now();
@@ -3229,6 +3231,8 @@ var Student = (function () {
       if (locked) {
         body = '<h2>ข้อสอบถูกล็อก</h2><p>' + (REASONS[type] ? 'ตรวจพบ: ' + esc(REASONS[type]) : 'ออกจากหน้าสอบครบจำนวนที่กำหนด หรือครูสั่งล็อก') + '</p>' +
           '<p><strong>กรุณาแจ้งครูผู้คุมสอบเพื่อปลดล็อก</strong></p><p class="muted">ครั้งที่ออกจากหน้าสอบ: ' + total + ' · เวลาสอบยังเดินต่อ</p>';
+      } else if (type === 'refs') {
+        body = '<h2>ออกจากโหมดเต็มจอ</h2><p>กดปุ่มด้านล่างเพื่อกลับเข้าเต็มจอ แล้วทำข้อสอบต่อ</p><p class="muted">ครั้งนี้ยังไม่นับเป็นการออกจากหน้าสอบ</p>';
       } else if (type === 'start') {
         body = '<h2>เข้าสู่โหมดสอบ</h2><p>ต้องทำข้อสอบแบบเต็มจอ ห้ามออกจากเต็มจอจนกว่าจะส่งข้อสอบ</p>';
       } else if (type === 'unlocked') {
@@ -3240,7 +3244,7 @@ var Student = (function () {
           '<p class="muted">ถ้าคุณไม่ได้ออกเอง เช่น มีสายเรียกเข้าหรือแจ้งเตือนเด้งทับ ให้แจ้งครู ครูเห็นประเภทและเวลาของเหตุการณ์ และปลดล็อกให้ได้</p>';
       }
       html = '<div class="shade"><div class="box center" role="alertdialog" aria-modal="true">' + body + '<div class="timer" id="guardTimer"></div>' +
-        (locked ? '' : '<button class="primary big" style="margin-top:1rem" data-act="stu.unshield">' + (type === 'start' ? 'เข้าสู่โหมดเต็มจอ' : 'กลับเข้าสู่ข้อสอบ') + '</button>') + '</div></div>';
+        (locked ? '' : '<button class="primary big" style="margin-top:1rem" data-act="stu.unshield">' + (type === 'start' || type === 'refs' ? 'เข้าสู่โหมดเต็มจอ' : 'กลับเข้าสู่ข้อสอบ') + '</button>') + '</div></div>';
     }
     if (html !== X.shieldHtml) {
       box.innerHTML = X.shieldHtml = html;
@@ -3294,7 +3298,7 @@ var Student = (function () {
   function veil(on) { document.body.classList.toggle('veil', on); }
 
   var HIDDEN_GRACE = 1200; // ซ่อนสั้นกว่านี้ (แจ้งเตือนแวบเดียว จอกะพริบ) ไม่นับ
-  var BLUR_GRACE = 2500;   // หน้าต่างเสียโฟกัสสั้นกว่านี้ไม่นับ
+  var BLUR_GRACE = 5000;   // หน้าต่างเสียโฟกัสสั้นกว่านี้ไม่นับ
 
   /** ยืนยันแล้วว่าหน้าสอบถูกซ่อนจริง (นานพอ) */
   function countHidden() {
@@ -3362,6 +3366,16 @@ var Student = (function () {
       me.fsTimer = setTimeout(function () {
         if (X !== me || me.unloading) return;
         veil(false);
+        // ออกจากเต็มจอแต่หน้าสอบยังอยู่ด้านหน้า (เช่น เผลอกด Esc หรือระบบเด้งแจ้งเตือน): เตือนให้กลับเข้าเต็มจอ ไม่นับ (ไม่เกิน 3 ครั้ง)
+        if (document.hasFocus() && !document.hidden && (me.softFs || 0) < 3 && !me.shield) {
+          me.softFs = (me.softFs || 0) + 1;
+          me.shield = { type: 'refs' };
+          closeZoom();
+          closeModal(false);
+          if (document.activeElement) document.activeElement.blur();
+          drawShield();
+          return;
+        }
         violation('fullscreen');
       }, 600);
     }
