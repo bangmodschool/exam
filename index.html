@@ -191,6 +191,12 @@
   #report { position: fixed; inset: 0; z-index: 40; background: #e4e7ec; overflow: auto; color: #101828; }
   #report .repbar { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid #d0d5dd; padding: .6rem 1rem; display: flex; flex-wrap: wrap; gap: .6rem; justify-content: space-between; align-items: center; }
   #report .repopt { padding: .5rem 0; display: grid; gap: .5rem; }
+  #report .sheet.fit table.items td { white-space: nowrap; padding-top: 1px; padding-bottom: 1px; line-height: 1.25; } #report .sheet.fit table.items .q1 { max-width: 7rem; }
+  #report .sheet.fit h3 { margin: .6rem 0 .2rem; }
+  #report .sheet.fit table.q { font-size: 12px; } #report .sheet.fit table.items { font-size: 11px; }
+  #report .sheet.fit { width: 210mm; max-width: none; box-sizing: border-box; }
+  #report .q1 { max-width: 9rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #report .sheet.fit .fitin { overflow: hidden; }
   #report .sheet { background: #fff; max-width: 210mm; margin: 1rem auto; padding: 12mm; box-shadow: 0 2px 10px #0003; font-size: 13px; }
   #report .rh { text-align: center; margin-bottom: .6rem; } #report .rh h2 { margin: .1rem 0; font-size: 1.15rem; }
   #report h3 { margin: 1rem 0 .3rem; font-size: 1rem; } #report h4 { margin: .8rem 0 .3rem; font-size: .92rem; }
@@ -213,6 +219,7 @@
     body.reporting > *:not(#report) { display: none !important; }
     #report { position: static; background: #fff; overflow: visible; }
     #report .noprint { display: none !important; }
+    #report .sheet.fit { width: auto; }
     #report .sheet { box-shadow: none; margin: 0; padding: 0; max-width: none; break-after: page; }
     #report .sheet:last-child { break-after: auto; }
   }
@@ -5614,7 +5621,7 @@ var Admin = (function () {
     return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null;
   }
 
-  /** วิเคราะห์ข้อสอบจากคะแนนรายข้อของผู้ที่ส่งข้อสอบแล้ว (ฟังก์ชันล้วน ไม่แตะหน้าจอ) */
+  /** วิเคราะห์ข้อสอบตามเกณฑ์ สพฐ. (เทคนิคกลุ่มสูง/ต่ำ 27%) จากคะแนนรายข้อของผู้ที่ส่งข้อสอบแล้ว (ฟังก์ชันล้วน ไม่แตะหน้าจอ) */
   function analyze(data, rows) {
     var qs = data.questions;
     var done = rows.filter(function (r) { return r.status === 'submitted' && r.g; });
@@ -5623,11 +5630,11 @@ var Admin = (function () {
     var out = { n: n, items: [], stat: null, alpha: null, bands: [], groups: 0 };
     if (n) out.stat = { max: Math.max.apply(null, totals), min: Math.min.apply(null, totals), mean: mean(totals), sd: Math.sqrt(variance(totals)) };
 
-    // กลุ่มสูง/ต่ำ 27% สำหรับดูตัวลวง
+    // เรียงคะแนนรวมมากไปน้อย แล้วตัดกลุ่มสูง H / กลุ่มต่ำ L ฝั่งละ 27% (ปัดด้วย Math.round อย่างน้อย 1 คน และไม่เกินครึ่ง)
     var upper = null, lower = null;
-    if (n >= 4) {
+    if (n >= 2) {
       var order = totals.map(function (t, i) { return i; }).sort(function (a, b) { return totals[b] - totals[a] || a - b; });
-      var k = Math.max(1, Math.round(n * 0.27));
+      var k = Math.min(Math.max(1, Math.round(n * 0.27)), Math.floor(n / 2));
       upper = order.slice(0, k);
       lower = order.slice(n - k);
       out.groups = k;
@@ -5636,16 +5643,27 @@ var Admin = (function () {
     var colVars = 0;
     qs.forEach(function (q, j) {
       var x = done.map(function (r) { return r.g[j]; });
-      var item = { no: j + 1, q: q, p: n ? mean(x) / q.points : null, r: n > 2 ? pearson(x, totals) : null, dist: null, issues: [], level: 'ok' };
+      var item = { no: j + 1, q: q, p: null, r: null, dist: null, issues: [], pass: false, na: !upper };
       colVars += variance(x);
+      if (upper) {
+        var k2 = out.groups, mx = q.points || 1;
+        if (q.type === 'choice') {
+          // ปรนัย: นับจำนวนคนตอบถูกในแต่ละกลุ่ม
+          var hc = upper.filter(function (i) { return x[i] > 0; }).length;
+          var lc = lower.filter(function (i) { return x[i] > 0; }).length;
+          item.p = (hc + lc) / (2 * k2);
+          item.r = (hc - lc) / k2;
+        } else {
+          // อัตนัย: ใช้ค่าเฉลี่ยคะแนนของกลุ่ม
+          var hm = mean(upper.map(function (i) { return x[i]; })), lm = mean(lower.map(function (i) { return x[i]; }));
+          item.p = (hm + lm) / (2 * mx);
+          item.r = (hm - lm) / mx;
+        }
+      }
       if (q.type === 'choice') {
         var cnt = {}, up = {}, low = {};
         q.choices.forEach(function (c) { cnt[c.id] = 0; up[c.id] = 0; low[c.id] = 0; });
-        var blank = 0;
-        done.forEach(function (r, i) {
-          var a = r.a[j];
-          if (a && cnt[a] !== undefined) cnt[a]++; else blank++;
-        });
+        done.forEach(function (r) { var a = r.a[j]; if (a && cnt[a] !== undefined) cnt[a]++; });
         if (upper) {
           upper.forEach(function (i) { var a = done[i].a[j]; if (a && up[a] !== undefined) up[a]++; });
           lower.forEach(function (i) { var a = done[i].a[j]; if (a && low[a] !== undefined) low[a]++; });
@@ -5655,27 +5673,24 @@ var Admin = (function () {
           var d = { label: OPT_LETTERS[ci] || String(ci + 1), text: c.text, correct: c.id === q.correct, pct: n ? cnt[c.id] / n : 0, up: up[c.id], low: low[c.id], ok: true, why: '' };
           if (!d.correct && n) {
             if (d.pct < 0.05) { d.ok = false; d.why = 'เลือก < 5%'; }
-            else if (upper && !(d.low > d.up)) { d.ok = false; d.why = 'กลุ่มเก่งเลือกไม่น้อยกว่ากลุ่มอ่อน'; }
+            else if (upper && !(d.low > d.up)) { d.ok = false; d.why = 'กลุ่มต่ำเลือกไม่มากกว่ากลุ่มสูง'; }
           }
           if (!d.ok) allOk = false;
           return d;
         });
-        item.blank = n ? blank / n : 0;
         item.distOk = allOk;
       }
-      if (item.p === null) { item.level = 'na'; }
-      else {
+      if (item.p !== null) {
         if (item.p < 0.2) item.issues.push('ยากเกินไป');
         if (item.p > 0.8) item.issues.push('ง่ายเกินไป');
-        if (item.r !== null && item.r < 0.2) item.issues.push(item.r < 0 ? 'อำนาจจำแนกติดลบ (ตรวจเฉลย)' : 'อำนาจจำแนกต่ำ');
-        if (item.dist && !item.distOk) {
-          item.issues.push('ตัวลวง ' + item.dist.filter(function (d) { return !d.ok; }).map(function (d) { return d.label; }).join(',') + ' ใช้ไม่ได้');
-        }
-        item.level = item.r !== null && item.r < 0 ? 'drop' : item.issues.length ? 'fix' : 'ok';
+        if (item.r < 0.2) item.issues.push('จำแนกไม่ได้');
+        // เกณฑ์ผ่าน: p 0.20–0.80 และ r ≥ 0.20
+        item.pass = item.p >= 0.2 && item.p <= 0.8 && item.r >= 0.2;
       }
       out.items.push(item);
     });
 
+    // Cronbach's Alpha จากคะแนนดิบทุกข้อ
     var kq = qs.length, vt = variance(totals);
     if (n >= 2 && kq >= 2 && vt > 0) out.alpha = kq / (kq - 1) * (1 - colVars / vt);
 
@@ -5724,51 +5739,60 @@ var Admin = (function () {
   }
 
   function analysisSheet(a, scope) {
-    var s = a.stat;
-    if (!a.n) return '<section class="sheet land">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + '<p class="center muted">ยังไม่มีผู้ส่งข้อสอบ</p></section>';
-    var items = a.items;
+    var empty = function (msg) { return '<section class="sheet fit"><div class="fitin">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + '<p class="center muted">' + msg + '</p></div></section>'; };
+    if (!a.n) return empty('ยังไม่มีผู้ส่งข้อสอบ');
+    var items = a.items, s = a.stat;
+    var ok = items.filter(function (i) { return i.pass; });
+    var bad = items.filter(function (i) { return i.p !== null && !i.pass; });
+    var ch = items.filter(function (i) { return i.dist; });
     var pOk = items.filter(function (i) { return i.p !== null && i.p >= 0.2 && i.p <= 0.8; }).length;
     var rOk = items.filter(function (i) { return i.r !== null && i.r >= 0.2; }).length;
-    var ch = items.filter(function (i) { return i.dist; });
     var dOk = ch.filter(function (i) { return i.distOk; }).length;
+    var note = a.groups ? '' : '<p class="foot">ผู้สอบน้อยกว่า 2 คน ยังแบ่งกลุ่มสูง/ต่ำไม่ได้ จึงไม่คำนวณ p และ r</p>';
+
     var quality = '<table class="q"><thead><tr><th>ตัวชี้วัดคุณภาพข้อสอบ</th><th>เกณฑ์</th><th>ผลที่ได้</th><th>สรุป</th></tr></thead><tbody>' +
-      '<tr><td>ค่าความยากง่าย (p)</td><td>0.20 – 0.80</td><td>อยู่ในเกณฑ์ ' + pOk + '/' + items.length + ' ข้อ</td><td>' + chip(pOk === items.length, 'ผ่าน', 'ปรับ ' + (items.length - pOk) + ' ข้อ') + '</td></tr>' +
+      '<tr><td>ค่าความยากง่าย (p)</td><td>0.20 – 0.80</td><td>อยู่ในเกณฑ์ ' + pOk + '/' + items.length + ' ข้อ</td><td>' + chip(pOk === items.length, 'เหมาะสม', 'ปรับ ' + (items.length - pOk) + ' ข้อ') + '</td></tr>' +
       '<tr><td>ค่าอำนาจจำแนก (r)</td><td>≥ 0.20</td><td>อยู่ในเกณฑ์ ' + rOk + '/' + items.length + ' ข้อ</td><td>' + chip(rOk === items.length, 'ผ่าน', 'ปรับ ' + (items.length - rOk) + ' ข้อ') + '</td></tr>' +
-      '<tr><td>ประสิทธิภาพตัวลวง (ปรนัย)</td><td>เลือก ≥ 5% และกลุ่มอ่อนเลือกมากกว่ากลุ่มเก่ง</td><td>' + (ch.length ? 'ผ่านทุกตัวลวง ' + dOk + '/' + ch.length + ' ข้อ' : 'ไม่มีข้อปรนัย') + '</td><td>' + (ch.length ? chip(dOk === ch.length, 'ผ่าน', 'ปรับ ' + (ch.length - dOk) + ' ข้อ') : '-') + '</td></tr>' +
-      '<tr><td>ความเชื่อมั่นทั้งฉบับ (KR-20 / Alpha)</td><td>≥ 0.70</td><td>' + f2(a.alpha) + '</td><td>' + (a.alpha === null ? '-' : chip(a.alpha >= 0.7, 'ผ่าน', 'ต่ำกว่าเกณฑ์')) + '</td></tr></tbody></table>';
+      '<tr><td>ประสิทธิภาพตัวลวง (ปรนัย)</td><td>เลือก ≥ 5% และกลุ่มต่ำเลือกมากกว่ากลุ่มสูง</td><td>' + (ch.length ? 'ผ่านทุกตัวลวง ' + dOk + '/' + ch.length + ' ข้อ' : 'ไม่มีข้อปรนัย') + '</td><td>' + (ch.length ? chip(dOk === ch.length, 'ผ่าน', 'ปรับ ' + (ch.length - dOk) + ' ข้อ') : '-') + '</td></tr>' +
+      '<tr><td>ความเชื่อมั่นทั้งฉบับ (Cronbach\'s Alpha)</td><td>≥ 0.70</td><td>' + f2(a.alpha) + '</td><td>' + (a.alpha === null ? '-' : chip(a.alpha >= 0.7, 'ผ่านเกณฑ์มาตรฐาน', 'ต่ำกว่าเกณฑ์')) + '</td></tr></tbody></table>';
 
-    var stat = '<table class="q"><thead><tr><th>จำนวนผู้สอบ</th><th>คะแนนสูงสุด (Max)</th><th>คะแนนต่ำสุด (Min)</th><th>ค่าเฉลี่ย (X̄)</th><th>ส่วนเบี่ยงเบนมาตรฐาน (S.D.)</th></tr></thead><tbody><tr class="c"><td>' + a.n + '</td><td>' + s.max + '</td><td>' + s.min + '</td><td>' + f2(s.mean) + '</td><td>' + f2(s.sd) + '</td></tr></tbody></table>';
-
-    var bandRows = a.bands.map(function (g) {
-      return '<tr><td>' + g.label + '</td><td class="c">' + g.n + '</td><td class="c">' + f1(g.pct) + '</td><td><div class="bar"><i style="width:' + Math.round(g.pct) + '%"></i></div></td></tr>';
-    }).join('');
-    var grades = '<table class="q"><thead><tr><th>ช่วงคะแนน</th><th>จำนวน (คน)</th><th>ร้อยละของผู้สอบ</th><th style="width:35%"></th></tr></thead><tbody>' + bandRows + '</tbody></table>';
+    var stat = '<table class="q"><thead><tr><th>จำนวนผู้สอบ</th><th>สูงสุด (Max)</th><th>ต่ำสุด (Min)</th><th>เฉลี่ย (X̄)</th><th>S.D.</th></tr></thead><tbody><tr class="c"><td>' + a.n + '</td><td>' + s.max + '</td><td>' + s.min + '</td><td>' + f2(s.mean) + '</td><td>' + f2(s.sd) + '</td></tr></tbody></table>' +
+      '<table class="q"><thead><tr><th>การกระจายคะแนน</th>' + a.bands.map(function (g) { return '<th>' + g.label.replace('ร้อยละ ', '').replace('ต่ำกว่า', '<') + '</th>'; }).join('') + '</tr></thead><tbody><tr class="c"><td>จำนวน (ร้อยละ)</td>' +
+      a.bands.map(function (g) { return '<td>' + g.n + ' (' + f1(g.pct) + '%)</td>'; }).join('') + '</tr></tbody></table>';
 
     var itemRows = items.map(function (it) {
       var pText = it.p === null ? '-' : it.p < 0.2 ? 'ยากเกินไป' : it.p > 0.8 ? 'ง่ายเกินไป' : 'เหมาะสม';
-      var rText = it.r === null ? '-' : it.r < 0 ? 'ติดลบ' : it.r < 0.2 ? 'ต่ำ' : it.r < 0.4 ? 'ใช้ได้' : 'ดี';
+      var rText = it.r === null ? '-' : it.r >= 0.4 ? 'ดีมาก' : it.r >= 0.2 ? 'พอใช้' : 'จำแนกไม่ได้';
       var dist = it.dist ? it.dist.map(function (d) {
         return '<span class="op ' + (d.correct ? 'k' : d.ok ? 'g' : 'r') + '" title="' + esc(d.text) + (d.why ? ' · ' + d.why : '') + '">' + d.label + ' ' + Math.round(d.pct * 100) + '%' + (d.correct ? '★' : d.ok ? '✓' : '✗') + '</span>';
       }).join(' ') : '<span class="muted">อัตนัย</span>';
-      var verdict = it.level === 'ok' ? '<span class="chip g">ใช้ได้ เก็บเข้าคลัง</span>' : it.level === 'drop' ? '<span class="chip r">ตรวจเฉลย/แก้ไขใหม่</span><div class="why">' + esc(it.issues.join(' · ')) + '</div>'
-        : it.level === 'fix' ? '<span class="chip y">ควรปรับปรุง</span><div class="why">' + esc(it.issues.join(' · ')) + '</div>' : '-';
-      return '<tr><td class="c">' + it.no + '</td><td>' + esc(it.q.text.slice(0, 50)) + '</td>' +
-        '<td class="c">' + f2(it.p) + '</td><td>' + pText + '</td><td class="c">' + f2(it.r) + '</td><td>' + rText + '</td><td class="dist">' + dist + '</td><td>' + verdict + '</td></tr>';
+      var verdict = it.p === null ? '-' : it.pass ? '<span class="chip g">ผ่านเกณฑ์นำไปใช้ได้</span>' : '<span class="chip r">ควรปรับปรุง/ตัดทิ้ง</span>';
+      return '<tr><td class="c">' + it.no + '</td><td class="q1">' + esc(it.q.text.slice(0, 28)) + '</td><td class="c">' + f2(it.p) + '</td><td>' + pText + '</td><td class="c">' + f2(it.r) + '</td><td>' + rText + '</td><td class="dist">' + dist + '</td><td>' + verdict + '</td></tr>';
     }).join('');
-    var itemTable = '<table class="q items"><thead><tr><th>ข้อ</th><th>คำถาม</th><th>p</th><th>ความยากง่าย</th><th>r</th><th>อำนาจจำแนก</th><th>ประสิทธิภาพตัวลวง (★ ถูก ✓ ดี ✗ ไม่ผ่าน)</th><th>สรุป</th></tr></thead><tbody>' + itemRows + '</tbody></table>';
+    var itemTable = '<table class="q items"><thead><tr><th>ข้อ</th><th>คำถาม</th><th>p</th><th>ความยากง่าย</th><th>r</th><th>อำนาจจำแนก</th><th>ตัวลวง (★ ถูก ✓ ดี ✗ ไม่ผ่าน)</th><th>สรุป</th></tr></thead><tbody>' + itemRows + '</tbody></table>';
 
-    var fix = items.filter(function (i) { return i.level === 'fix' || i.level === 'drop'; });
     var low = items.filter(function (i) { return i.p !== null && i.p < 0.5; });
-    var good = items.filter(function (i) { return i.level === 'ok'; });
-    var advice = '<ul class="adv"><li><strong>ซ่อมเสริมนักเรียน:</strong> ' + (low.length ? 'ข้อที่นักเรียนตอบถูกน้อยกว่าครึ่ง ควรทบทวนเนื้อหาที่เกี่ยวข้อง ได้แก่ ข้อ ' + low.map(function (i) { return i.no + ' (' + f1(i.p * 100) + '%)'; }).join(', ') : 'ทุกข้อนักเรียนตอบถูกตั้งแต่ครึ่งหนึ่งขึ้นไป') + '</li>' +
-      '<li><strong>ปรับปรุงข้อสอบ:</strong> ' + (fix.length ? 'ข้อที่ควรปรับปรุงก่อนใช้ปีการศึกษาถัดไป ได้แก่ ข้อ ' + fix.map(function (i) { return i.no; }).join(', ') : 'ทุกข้อผ่านเกณฑ์ เก็บเข้าคลังข้อสอบได้') + '</li>' +
-      '<li><strong>ข้อที่ดี (เก็บเข้าคลังข้อสอบ):</strong> ' + (good.length ? 'ข้อ ' + good.map(function (i) { return i.no; }).join(', ') : 'ไม่มี') + '</li></ul>';
+    var advice = '<ul class="adv"><li><strong>ข้อที่ผ่านเกณฑ์ (เก็บเข้าคลังข้อสอบ):</strong> ' + (ok.length ? 'ข้อ ' + ok.map(function (i) { return i.no; }).join(', ') : 'ไม่มี') + '</li>' +
+      '<li><strong>ควรปรับปรุง/ตัดทิ้ง:</strong> ' + (bad.length ? 'ข้อ ' + bad.map(function (i) { return i.no + ' (' + i.issues.join(', ') + ')'; }).join('; ') : 'ไม่มี') + '</li>' +
+      '<li><strong>ซ่อมเสริมนักเรียน:</strong> ' + (low.length ? 'ข้อที่ผู้สอบตอบถูกน้อยกว่าครึ่ง (p < 0.50) ควรทบทวนเนื้อหา ได้แก่ ข้อ ' + low.map(function (i) { return i.no; }).join(', ') : 'ไม่มีข้อที่ตอบถูกน้อยกว่าครึ่ง') + '</li></ul>';
 
-    var note = '<p class="foot">หมายเหตุ: p = สัดส่วนคะแนนเฉลี่ยของข้อ ÷ คะแนนเต็มของข้อ · r = สหสัมพันธ์ระหว่างคะแนนข้อกับคะแนนรวม (point-biserial) · ตัวลวงเทียบกลุ่มสูง/ต่ำ ' + (a.groups ? a.groups + ' คน (27%)' : '(ผู้สอบน้อยเกินไป จึงใช้เกณฑ์ 5% อย่างเดียว)') + ' · S.D. คำนวณแบบ n−1 · ข้อสอบอัตนัยไม่มีตัวลวง</p>';
+    var foot = '<p class="foot">เกณฑ์ สพฐ. · แบ่งกลุ่มสูง/ต่ำ 27% (กลุ่มละ ' + (a.groups || '-') + ' คน) · ปรนัย p = (ถูกกลุ่มสูง + ถูกกลุ่มต่ำ) ÷ (คนกลุ่มสูง + คนกลุ่มต่ำ), r = (ถูกกลุ่มสูง − ถูกกลุ่มต่ำ) ÷ คนในกลุ่มหนึ่ง · อัตนัย p = (เฉลี่ยกลุ่มสูง + เฉลี่ยกลุ่มต่ำ) ÷ (2 × คะแนนเต็มข้อ), r = (เฉลี่ยกลุ่มสูง − เฉลี่ยกลุ่มต่ำ) ÷ คะแนนเต็มข้อ · r ≥ 0.40 ดีมาก, 0.20–0.39 พอใช้, ต่ำกว่า 0.20 จำแนกไม่ได้ · S.D. คำนวณแบบ n−1</p>';
 
-    return '<section class="sheet land">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) +
-      '<h3>1. คุณภาพของข้อสอบ</h3>' + quality + '<h3>2. ผลคะแนนของนักเรียน</h3>' + stat + '<h4>การกระจายคะแนน</h4>' + grades + '</section>' +
-      '<section class="sheet land">' + repHead('วิเคราะห์รายข้อ · ' + esc(scope)) + '<h3>3. ผลวิเคราะห์รายข้อ</h3>' + itemTable + '<h3>4. สรุปและการนำผลไปพัฒนา</h3>' + advice + note + '</section>';
+    return '<section class="sheet fit"><div class="fitin">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + note +
+      '<h3>1. คุณภาพของข้อสอบ</h3>' + quality + '<h3>2. ผลคะแนนของนักเรียน</h3>' + stat +
+      '<h3>3. ผลวิเคราะห์รายข้อ</h3>' + itemTable + '<h3>4. สรุปและการนำผลไปพัฒนา</h3>' + advice + foot + '</div></section>';
+  }
+
+  /** ย่อรายงานวิเคราะห์ให้พอดี A4 แนวตั้งหน้าเดียว (ข้อสอบยาวมากจะย่อขนาดตัวอักษรอัตโนมัติ) */
+  function fitSheets() {
+    $all('#repSheets .sheet.fit').forEach(function (sheet) {
+      var inner = sheet.querySelector('.fitin');
+      if (!inner) return;
+      inner.style.zoom = '';
+      var pageH = (297 - 24) * 96 / 25.4 * 0.97; // ความสูงพื้นที่พิมพ์ (px) เผื่อไว้เล็กน้อย
+      var h = inner.scrollHeight;
+      if (h > pageH) inner.style.zoom = String(Math.max(0.3, pageH / h));
+    });
   }
 
   function drawReport() {
@@ -5792,6 +5816,7 @@ var Admin = (function () {
       }
     }
     el.innerHTML = html || '<section class="sheet"><p class="center muted">ยังไม่ได้เลือกส่วนที่จะแสดง</p></section>';
+    fitSheets();
   }
 
   function fetchAnalysis() {
