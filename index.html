@@ -4430,9 +4430,7 @@ var Admin = (function () {
       body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ครูตรวจให้คะแนนเอง' +
         '<textarea data-q="' + i + '" data-qf="keys">' + esc((q.keys || []).join('\n')) + '</textarea></label>' +
         '<label class="switch"><input type="checkbox" role="switch" data-q="' + i + '" data-qf="ai"' + (q.ai ? ' checked' : '') + '><span class="track"></span><span>ตรวจคำตอบด้วย AI</span></label>' +
-        (q.ai ? '<div class="aibox"><div>ข้อที่ไม่ตรงเฉลยเป๊ะ ระบบจะตรวจตามลำดับ: (1) กฎคำสะกดใกล้เคียง (2) AI ถ้าตั้งคีย์ไว้ (3) ครูคัดลอกไปให้ AI ในแชตตรวจแล้ววางผลกลับ — อ้างอิงเฉลยของครูด้านบนเสมอ (ต้องใส่อย่างน้อย 1 คำตอบ) ถ้าไม่แน่ใจจะรอครูตัดสินเอง ไม่ให้คะแนนมั่ว</div>' +
-          '<label class="check"><input type="checkbox" data-q="' + i + '" data-qf="aiFuzzy"' + (q.aiFuzzy === false ? '' : ' checked') + '>ยอมรับคำสะกดใกล้เคียงเฉลยอัตโนมัติ (ผิดไม่เกิน 1–2 ตัวอักษร ไม่ใช้กับคำตอบที่เป็นตัวเลข)</label>' +
-          '<label class="field">หมายเหตุให้ AI (ไม่บังคับ) เช่น ยอมรับคำทับศัพท์ ไม่ต้องสนใจการสะกด<textarea data-q="' + i + '" data-qf="aiNote" maxlength="400">' + esc(q.aiNote || '') + '</textarea></label></div>' : '') +
+        
         '<div class="muted">ตรวจอัตโนมัติแบบข้อความตรงกัน (ไม่สนตัวพิมพ์เล็กใหญ่และช่องว่างส่วนเกิน) ครูแก้คะแนนรายคนได้ภายหลัง</div>';
     }
     // --d / --m = ตำแหน่งของกล่องแก้ไขบนจอกว้าง (ใต้แถว) และจอมือถือ (ใต้ข้อนั้น)
@@ -4729,8 +4727,7 @@ var Admin = (function () {
       var qf = el.dataset.qf;
       if (el.dataset.c !== undefined) q.choices[Number(el.dataset.c)].text = el.value;
       else if (qf === 'keys') q.keys = el.value.split('\n');
-      else if (qf === 'ai') { q.ai = el.checked; if (e.type === 'change') renderQuestions(); }
-      else if (qf === 'aiFuzzy') q.aiFuzzy = el.checked;
+      else if (qf === 'ai') q.ai = el.checked;
       else if (qf === 'correct') q.correct = el.value;
       else if (qf === 'count') {
         if (e.type !== 'change') return;
