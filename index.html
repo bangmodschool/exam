@@ -3915,7 +3915,7 @@ var Admin = (function () {
   var prefetched = false;
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 10;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 11;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -5329,10 +5329,12 @@ var Admin = (function () {
         (r.status === 'submitted' ? '<button class="small" data-act="adm.annRow"' + a + '>' + (r.announced ? 'ยกเลิกประกาศ' : 'ประกาศคะแนน') + '</button> ' : '') +
         (r.status === 'none' ? '' : '<button class="small" data-act="adm.view"' + a + '>ดู/ตรวจ</button> <button class="small danger" data-act="adm.resetAtt"' + a + '>ให้สอบใหม่</button>') + '</td></tr>';
     }).join('');
-    $('#resBody').innerHTML = lockedPanel() + '<div class="card"><div class="row between"><div class="row">' +
+    var aiWarn = !res.data.aiQ ? '' : res.data.aiError ? '<div class="note warn">AI ตรวจไม่สำเร็จ: ' + esc(res.data.aiError) + '</div>'
+      : res.data.aiProvider === 'none' ? '<div class="note warn">ข้อสอบนี้เปิดตรวจด้วย AI แต่ยังไม่ได้ตั้งค่า AI (GEMINI_API_KEY ในหน้า Script properties ดู README) ข้อที่ไม่ตรงเฉลยจะรอครูให้คะแนน</div>' : '';
+    $('#resBody').innerHTML = lockedPanel() + aiWarn + '<div class="card"><div class="row between"><div class="row">' +
       '<select id="resRoom" style="width:auto"><option value="">ทุกห้อง</option>' + Object.keys(rooms).map(function (r) { return '<option value="' + esc(r) + '"' + (res.room === r ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
       '<span>ส่งแล้ว ' + scores.length + ' / ' + rows.length + ' คน · เฉลี่ย ' + avg + ' · สูงสุด ' + (scores.length ? Math.max.apply(null, scores) : '-') + ' · ต่ำสุด ' + (scores.length ? Math.min.apply(null, scores) : '-') + '</span></div>' +
-      '<div class="row"><span class="badge ok">อัปเดตอัตโนมัติ</span><button data-act="adm.refreshRes">รีเฟรช</button><button data-act="adm.regrade">ตรวจคะแนนใหม่</button>' + (res.data.aiQ ? '<button class="primary" data-act="adm.aiGrade">ตรวจด้วย AI</button>' : '') + '<button data-act="adm.annAll">ประกาศคะแนน</button><button data-act="adm.report">พิมพ์รายงาน</button>' +
+      '<div class="row"><span class="badge ok">อัปเดตอัตโนมัติ</span><button data-act="adm.refreshRes">รีเฟรช</button><button data-act="adm.regrade">ตรวจคะแนนใหม่</button><button data-act="adm.annAll">ประกาศคะแนน</button><button data-act="adm.report">พิมพ์รายงาน</button>' +
       '<button class="danger" data-act="adm.force">สั่งส่งทุกคนที่กำลังสอบ</button><button class="primary" data-act="adm.csvRes">ดาวน์โหลดคะแนน CSV</button></div></div>' + pages +
       '<div class="table-wrap"><table><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ห้อง</th><th>สถานะ</th><th>คะแนน</th><th>ออกจากหน้าสอบ</th><th>พยายามวาง</th><th></th></tr></thead><tbody>' +
       (body || '<tr><td colspan="9" class="center muted">ไม่มีนักเรียนในห้องที่กำหนด</td></tr>') + '</tbody></table></div>' + pages + '</div>';
@@ -5349,55 +5351,6 @@ var Admin = (function () {
   };
   App.actions['adm.regrade'] = function () {
     api('regrade', { examId: res.examId }).then(function (r) { toast('ตรวจใหม่ ' + r.count + ' คน (คะแนนที่ครูแก้เองยังคงอยู่)', 'ok'); loadResults(); }).catch(showError);
-  };
-  /** ตรวจคำตอบอัตนัยที่เปิด AI ไว้: กฎคำสะกดใกล้เคียง → AI (ถ้ามีคีย์) → ครูตรวจผ่านแชต ทำทีละชุดย่อยจนครบ ครูกดหยุดได้ */
-  App.actions['adm.aiGrade'] = function () {
-    var stop = false, total = 0, local = 0, unsure = 0, failed = 0, lastError = '', left = 0, provider = res.data.aiProvider;
-    modal({ title: 'ตรวจคำตอบอัตนัย', ok: false, cancel: 'หยุด', body: '<p id="aiMsg">กำลังตรวจคำตอบ...</p><p class="muted">ห้ามปิดหน้านี้จนกว่าจะเสร็จ คำตอบที่ไม่แน่ใจจะรอให้ครูตัดสินเอง</p>' })
-      .then(function () { stop = true; });
-    function finish() {
-      if (!stop) closeModal(false);
-      toast('ตรวจแล้ว ' + total + ' คำตอบ' + (local ? ' (ตามกฎคำสะกดใกล้เคียง ' + local + ' รูปแบบ)' : '') + (unsure ? ' · รอครูตัดสิน ' + unsure : '') + (failed ? ' · AI ตรวจไม่สำเร็จ ' + failed : '') + (lastError ? ' · ' + lastError : ''), failed || lastError ? 'bad' : 'ok');
-      loadResults();
-      if (!stop && left > 0) setTimeout(chatGrade, 300);
-    }
-    (function step() {
-      api('aiGrade', { examId: res.examId }, { quiet: true, retries: 1 }).then(function (r) {
-        total += r.answers || 0; local += r.local || 0; unsure += r.uncertain || 0; failed += r.failed || 0; left = r.remaining || 0; provider = r.provider;
-        if (r.error) lastError = r.error;
-        var el = $('#aiMsg');
-        if (el) el.textContent = 'ตรวจแล้ว ' + total + ' คำตอบ' + (r.remaining && r.provider !== 'none' ? ' · เหลืออีกประมาณ ' + r.remaining + ' รูปแบบคำตอบ' : '');
-        if (!stop && r.provider !== 'none' && r.remaining > 0 && (r.done - (r.local || 0)) > 0) step(); else finish();
-      }).catch(function (e) { lastError = e.message; finish(); });
-    })();
-  };
-
-  /** ที่เหลือ (ไม่มีคีย์ AI หรือ AI ตรวจไม่ได้): ครูคัดลอกไปให้ AI ในแชต แล้ววางผลกลับ */
-  function chatGrade() {
-    api('aiExport', { examId: res.examId }, { quiet: true, retries: 1 }).then(function (r) {
-      if (!r.count) return;
-      modal({ title: 'เหลือ ' + r.count + ' คำตอบ ให้ AI ในแชตช่วยตรวจ', ok: 'นำผลมาใช้', cancel: 'ไว้ก่อน', wide: true,
-        body: '<ol><li>กดคัดลอกข้อความด้านล่าง (ไม่มีชื่อหรือรหัสนักเรียน)</li><li>นำไปวางในแชต AI เช่น Claude แล้วรอผลลัพธ์</li><li>คัดลอกผลลัพธ์ (JSON) มาวางในช่องที่สอง แล้วกด "นำผลมาใช้" ข้อที่ AI ตอบ u (ไม่แน่ใจ) จะยังรอครูตัดสิน</li></ol>' +
-          '<button type="button" class="primary" data-act="adm.aiCopy">คัดลอกข้อความสำหรับแชต</button>' +
-          '<label class="field">ข้อความที่ต้องคัดลอก<textarea id="aiText" readonly rows="6">' + esc(r.text) + '</textarea></label>' +
-          '<label class="field">วางผลลัพธ์จากแชตตรงนี้<textarea id="aiPaste" rows="6" placeholder=\'[{"id":"...","v":"y","r":"..."}]\'></textarea></label>' })
-        .then(function (box) {
-          if (!box) return;
-          var text = $('#aiPaste', box).value;
-          if (!text.trim()) return toast('ยังไม่ได้วางผลลัพธ์', 'bad');
-          api('aiImport', { examId: res.examId, text: text }).then(function (x) {
-            toast('ใช้ผลแล้ว ' + x.answers + ' คำตอบ' + (x.skipped ? ' · รอครูตัดสิน ' + x.skipped : '') + (x.unknown ? ' · ข้ามที่ไม่รู้จัก ' + x.unknown : ''), x.answers ? 'ok' : 'bad');
-            loadResults();
-          }).catch(showError);
-        });
-    }).catch(showError);
-  }
-  App.actions['adm.aiCopy'] = function () {
-    var box = $('#aiText');
-    if (!box) return;
-    var done = function () { toast('คัดลอกแล้ว นำไปวางในแชต AI ได้เลย', 'ok'); };
-    var manual = function () { box.focus(); box.select(); toast('กดคัดลอก (Ctrl+C) ที่ข้อความที่เลือกไว้', 'ok'); };
-    if (navigator.clipboard) navigator.clipboard.writeText(box.value).then(done, manual); else manual();
   };
   App.actions['adm.force'] = function () {
     modal({ title: 'สั่งส่งข้อสอบ', danger: true, ok: 'ส่งทั้งหมด', body: '<p>ส่งข้อสอบแทนทุกคนที่กำลังสอบชุดนี้ (ทุกห้อง) โดยใช้คำตอบที่บันทึกขึ้นระบบล่าสุด</p><div class="note warn">ถ้าต้องการคำตอบล่าสุด ให้กด "ปิดสอบ" ก่อน รอประมาณ 1 นาที (เครื่องนักเรียนจะบันทึกคำตอบ) แล้วจึงสั่งส่ง</div>' })
@@ -5484,10 +5437,10 @@ var Admin = (function () {
   }
 
   /** ผลการพิจารณาของ AI พร้อมเหตุผลและเฉลยอ้างอิง (ครูแก้คะแนนทับได้เสมอ) */
-  function aiNote(it) {
+  function aiNote(it, d) {
     var q = it.question;
     if (q.type === 'choice' || !q.ai) return '';
-    if (!it.ai) return it.pending ? '<div class="aibox">เปิดตรวจด้วย AI ไว้ — ยังไม่ได้ตรวจ (กดปุ่ม "ตรวจด้วย AI" ที่หน้าคะแนน)</div>' : '';
+    if (!it.ai) return it.pending ? '<div class="aibox">' + (d.aiProvider === 'none' ? 'ยังไม่ได้ตั้งค่า AI — ข้อนี้รอครูให้คะแนน' : 'AI กำลังตรวจอัตโนมัติ รอสักครู่ (ภายใน 1–2 นาที)') + '</div>' : '';
     var by = { r: 'ตรวจตามกฎคำสะกดใกล้เคียง', a: 'AI (Claude)', g: 'AI (Gemini)', c: 'AI ในแชต (ครูนำผลมาใช้)' }[it.ai.s] || 'AI';
     var verdict = it.ai.d === 'y' ? by + ' ตัดสิน: ถูก' : it.ai.d === 'n' ? by + ' ตัดสิน: ผิด' : by + ' ไม่มั่นใจ — รอครูตัดสิน';
     return '<div class="aibox"><strong>' + verdict + '</strong> (ความมั่นใจ ' + Math.round((it.ai.c || 0) * 100) + '%)' +
@@ -5509,7 +5462,7 @@ var Admin = (function () {
       var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : q.type === 'choice' ? choice(it.answer) : esc(it.answer);
       var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">' + (q.ai ? 'ไม่มีเฉลย (AI ตัดสินตามหลักวิชา)' : 'ครูตรวจเอง') + '</span>');
       return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' + picture(q.image) +
-        '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' + aiNote(it) +
+        '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' + aiNote(it, d) +
         '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
         (it.pending ? ' <span class="badge warn pend">รอตรวจ</span>' : '') + ' <span class="sv muted"></span></div></div>';
     }).join('');
