@@ -2700,6 +2700,16 @@ function modal(o) {
     (o.cancel === false ? '' : '<button data-act="modal.cancel">' + esc(o.cancel || 'ยกเลิก') + '</button>') +
     (o.ok === false ? '' : '<button class="' + (o.danger ? 'danger solid' : 'primary') + '" data-act="modal.ok">' + esc(o.ok || 'ตกลง') + '</button>') +
     '</div></div></div>';
+  // o.require = ตัวเลือกของช่องที่ต้องกรอกก่อน ปุ่มตกลงจะกดไม่ได้ (ว่างไว้) จนกว่าจะมีข้อความ
+  if (o.require) {
+    var okBtn = $('#modal [data-act="modal.ok"]'), field = $('#modal ' + o.require);
+    if (okBtn && field) {
+      var sync = function () { okBtn.disabled = !field.value.trim(); };
+      okBtn.disabled = true;
+      field.addEventListener('input', sync); field.addEventListener('change', sync); field.addEventListener('keyup', sync);
+      setTimeout(function () { try { field.focus(); } catch (x) {} }, 50);
+    }
+  }
   return new Promise(function (resolve) { modalResolve = resolve; });
 }
 
@@ -3809,7 +3819,7 @@ var Student = (function () {
   App.actions['stu.resume'] = function (el) {
     var id = el.dataset.id, e = findExam(id);
     if (!e || !e.needCode) { enterFullscreen(); return start(id); }
-    modal({ title: 'ทำข้อสอบต่อ', ok: 'ทำต่อ', body: CODE_FIELD }).then(function (box) {
+    modal({ title: 'ทำข้อสอบต่อ', ok: 'ทำต่อ', body: CODE_FIELD, require: '#examCode' }).then(function (box) {
       if (!box) return;
       var code = $('#examCode', box).value;
       enterFullscreen();
@@ -3819,7 +3829,7 @@ var Student = (function () {
   App.actions['stu.start'] = function (el) {
     var e = exams.filter(function (x) { return x.id === el.dataset.id; })[0];
     modal({
-      title: 'เริ่มทำข้อสอบ', ok: 'เริ่มสอบ',
+      title: 'เริ่มทำข้อสอบ', ok: 'เริ่มสอบ', require: e.needCode ? '#examCode' : '',
       body: '<p><strong>' + esc(e.title) + '</strong><br>' + e.count + ' ข้อ เวลา ' + e.duration + ' นาที</p>' +
         (e.instructions ? '<div class="note pre">' + esc(e.instructions) + '</div>' : '') +
         '<ul><li>เมื่อเริ่มแล้วเวลาจะเดินต่อเนื่อง แม้ปิดหน้าจอ</li><li>หมดเวลา ระบบส่งคำตอบอัตโนมัติ</li>' +
@@ -4593,9 +4603,11 @@ var Admin = (function () {
     var check = function (name, label) {
       return '<label class="check"><input type="checkbox" data-f="' + name + '"' + (ed[name] ? ' checked' : '') + '>' + label + '</label>';
     };
-    return !hasChoice() ? '' : '<div class="subsec" id="choiceOpts"><h3>ตั้งค่าคำถามปรนัย</h3>' +
-      '<label class="field">จำนวนตัวเลือกของข้อใหม่ <select id="newCount" style="width:auto">' + countOptions(newChoiceCount) + '</select></label>' +
-      check('shuffleQ', 'สลับลำดับข้อของแต่ละคน') + check('shuffleC', 'สลับลำดับตัวเลือก') + '</div>';
+    // สลับลำดับข้อใช้ได้ทั้งปรนัยและอัตนัย ส่วนจำนวน/การสลับตัวเลือกแสดงเฉพาะเมื่อมีข้อปรนัย
+    if (!ed.questions.length) return '';
+    return '<div class="subsec" id="choiceOpts"><h3>ตั้งค่าการแสดงผล</h3>' +
+      (hasChoice() ? '<label class="field">จำนวนตัวเลือกของข้อปรนัยใหม่ <select id="newCount" style="width:auto">' + countOptions(newChoiceCount) + '</select></label>' : '') +
+      check('shuffleQ', 'สลับลำดับข้อของแต่ละคน') + (hasChoice() ? check('shuffleC', 'สลับลำดับตัวเลือก (ข้อปรนัย)') : '') + '</div>';
   }
 
   App.actions['adm.addSet'] = function () {
@@ -4791,7 +4803,7 @@ var Admin = (function () {
     var half = Object.keys(DT_FIELDS).filter(dtIncomplete)[0];
     if (half) return toast('"' + DT_FIELDS[half] + '" ยังเลือกวันเวลาไม่ครบ เลือกให้ครบหรือกด "ล้าง"', 'bad');
     // ตัวเลือกการสลับแสดงเฉพาะเมื่อมีข้อแบบเลือกตอบ ถ้าไม่มี (จึงมองไม่เห็น) ต้องไม่มีผล
-    var saving = hasChoice() ? ed : Object.assign({}, ed, { shuffleQ: false, shuffleC: false });
+    var saving = Object.assign({}, ed, { shuffleQ: !!ed.shuffleQ && ed.questions.length > 0, shuffleC: !!ed.shuffleC && hasChoice() });
     api('saveExam', { exam: saving }, { retries: 2 }).then(function () {
       toast('บันทึกข้อสอบแล้ว', 'ok');
       self.dirty = false;
