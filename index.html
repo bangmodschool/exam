@@ -193,6 +193,7 @@
   #report .repopt { padding: .5rem 0; display: grid; gap: .5rem; }
   #report .sheet.fit table.items td { white-space: nowrap; padding-top: 1px; padding-bottom: 1px; line-height: 1.25; } #report .sheet.fit table.items .q1 { max-width: 7rem; }
   #report .sheet.fit h3 { margin: .6rem 0 .2rem; }
+  #report .sumbox { border: 1px solid #98a2b3; border-radius: 6px; padding: .3rem .6rem; margin: .3rem 0; background: #f9fafb; } #report .okx { color: #05603a; }
   #report .sheet.fit table.q { font-size: 12px; } #report .sheet.fit table.items { font-size: 11px; }
   #report .sheet.fit { width: 210mm; max-width: none; box-sizing: border-box; }
   #report .q1 { max-width: 9rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -3874,7 +3875,7 @@ var Admin = (function () {
   var teachers = null;         // บัญชีครู (แอดมินเท่านั้น)
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 6;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 7;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -5624,10 +5625,19 @@ var Admin = (function () {
   /** วิเคราะห์ข้อสอบตามเกณฑ์ สพฐ. (เทคนิคกลุ่มสูง/ต่ำ 27%) จากคะแนนรายข้อของผู้ที่ส่งข้อสอบแล้ว (ฟังก์ชันล้วน ไม่แตะหน้าจอ) */
   function analyze(data, rows) {
     var qs = data.questions;
-    var done = rows.filter(function (r) { return r.status === 'submitted' && r.g; });
+    // นำมาวิเคราะห์เฉพาะคนที่ส่งแล้วและมีคะแนนครบทุกข้อ (ข้ามคนที่ยังไม่สอบ และคนที่อัตนัยรอตรวจ เพื่อไม่ให้ถูกนับเป็น 0)
+    var done = rows.filter(function (r) { return r.status === 'submitted' && r.g && !(r.pending > 0); });
     var n = done.length;
     var totals = done.map(function (r) { return sum(r.g); });
-    var out = { n: n, items: [], stat: null, alpha: null, bands: [], groups: 0 };
+    var out = { n: n, items: [], stat: null, alpha: null, bands: [], groups: 0, rooms: [] };
+    var byRoom = {};
+    rows.forEach(function (r) {
+      var k = roomKey(r), o = byRoom[k] || (byRoom[k] = { room: k, used: 0, absent: 0, pending: 0 });
+      if (r.status === 'submitted' && r.g && !(r.pending > 0)) o.used++;
+      else if (r.status === 'submitted' && r.pending > 0) o.pending++;
+      else o.absent++;
+    });
+    out.rooms = Object.keys(byRoom).sort(function (a, b) { return a.localeCompare(b, 'th', { numeric: true }); }).map(function (k) { return byRoom[k]; });
     if (n) out.stat = { max: Math.max.apply(null, totals), min: Math.min.apply(null, totals), mean: mean(totals), sd: Math.sqrt(variance(totals)) };
 
     // เรียงคะแนนรวมมากไปน้อย แล้วตัดกลุ่มสูง H / กลุ่มต่ำ L ฝั่งละ 27% (ปัดด้วย Math.round อย่างน้อย 1 คน และไม่เกินครึ่ง)
@@ -5740,8 +5750,20 @@ var Admin = (function () {
 
   function analysisSheet(a, scope) {
     var empty = function (msg) { return '<section class="sheet fit"><div class="fitin">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + '<p class="center muted">' + msg + '</p></div></section>'; };
-    if (!a.n) return empty('ยังไม่มีผู้ส่งข้อสอบ');
+    var usedRooms = a.rooms.filter(function (r) { return r.used; });
+    var missing = a.rooms.filter(function (r) { return r.absent || r.pending; });
+    var roomLines = '<div class="sumbox"><div>ห้องที่นำมาวิเคราะห์: <strong>' + (usedRooms.length ? esc(usedRooms.map(function (r) { return r.room + ' (' + r.used + ' คน)'; }).join(', ')) : 'ยังไม่มี') + '</strong></div>' +
+      (missing.length
+        ? '<div class="abs">ยังไม่นำมารวม: ' + esc(missing.map(function (r) { return r.room + ' ' + [r.absent ? 'ขาดสอบ/ยังไม่ส่ง ' + r.absent + ' คน' : '', r.pending ? 'รอตรวจอัตนัย ' + r.pending + ' คน' : ''].filter(String).join(' · '); }).join('; ')) + ' — ข้อมูลยังไม่ครบ</div>'
+        : '<div class="okx">ข้อมูลครบทุกคนในทุกห้องแล้ว</div>');
+    if (a.n < 10) {
+      return '<section class="sheet fit"><div class="fitin">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + '<div class="sumbox"><div>จำนวนผู้เข้าสอบที่นำมาวิเคราะห์ N = <strong>' + a.n + '</strong> คน</div></div>' + roomLines +
+        '</div><p class="center abs">จำนวนผู้เข้าสอบยังไม่เพียงพอสำหรับการวิเคราะห์ (ต้องมีอย่างน้อย 10 คนขึ้นไป)</p></div></section>';
+    }
     var items = a.items, s = a.stat;
+    var sumTop = '<div class="sumbox"><div>จำนวนผู้เข้าสอบที่นำมาวิเคราะห์ N = <strong>' + a.n + '</strong> คน · กลุ่มสูง/กลุ่มต่ำ 27% กลุ่มละ <strong>' + a.groups + '</strong> คน · Cronbach\'s Alpha = <strong>' + f2(a.alpha) + '</strong> ' +
+      (a.alpha === null ? '' : chip(a.alpha >= 0.7, 'ผ่านเกณฑ์มาตรฐาน', 'ต่ำกว่าเกณฑ์')) + '</div></div>' + roomLines + '</div>' +
+      (a.n < 30 ? '<p class="foot abs">หมายเหตุ: จำนวนกลุ่มตัวอย่างน้อยกว่า 30 คน ค่าสถิติอาจมีความคลาดเคลื่อนตามเกณฑ์วิจัย</p>' : '');
     var ok = items.filter(function (i) { return i.pass; });
     var bad = items.filter(function (i) { return i.p !== null && !i.pass; });
     var ch = items.filter(function (i) { return i.dist; });
@@ -5778,7 +5800,7 @@ var Admin = (function () {
 
     var foot = '<p class="foot">เกณฑ์ สพฐ. · แบ่งกลุ่มสูง/ต่ำ 27% (กลุ่มละ ' + (a.groups || '-') + ' คน) · ปรนัย p = (ถูกกลุ่มสูง + ถูกกลุ่มต่ำ) ÷ (คนกลุ่มสูง + คนกลุ่มต่ำ), r = (ถูกกลุ่มสูง − ถูกกลุ่มต่ำ) ÷ คนในกลุ่มหนึ่ง · อัตนัย p = (เฉลี่ยกลุ่มสูง + เฉลี่ยกลุ่มต่ำ) ÷ (2 × คะแนนเต็มข้อ), r = (เฉลี่ยกลุ่มสูง − เฉลี่ยกลุ่มต่ำ) ÷ คะแนนเต็มข้อ · r ≥ 0.40 ดีมาก, 0.20–0.39 พอใช้, ต่ำกว่า 0.20 จำแนกไม่ได้ · S.D. คำนวณแบบ n−1</p>';
 
-    return '<section class="sheet fit"><div class="fitin">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + note +
+    return '<section class="sheet fit"><div class="fitin">' + repHead('วิเคราะห์ข้อสอบ · ' + esc(scope)) + sumTop +
       '<h3>1. คุณภาพของข้อสอบ</h3>' + quality + '<h3>2. ผลคะแนนของนักเรียน</h3>' + stat +
       '<h3>3. ผลวิเคราะห์รายข้อ</h3>' + itemTable + '<h3>4. สรุปและการนำผลไปพัฒนา</h3>' + advice + foot + '</div></section>';
   }
