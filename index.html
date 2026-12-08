@@ -4427,7 +4427,7 @@ var Admin = (function () {
             imageSlot(i, j) + '</div>';
         }).join('');
     } else {
-      body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ครูตรวจให้คะแนนเอง' +
+      body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ' + (q.ai ? 'AI ตัดสินเองตามหลักวิชา (ครูแก้คะแนนทับได้)' : 'ครูตรวจให้คะแนนเอง') +
         '<textarea data-q="' + i + '" data-qf="keys">' + esc((q.keys || []).join('\n')) + '</textarea></label>' +
         '<label class="switch"><input type="checkbox" role="switch" data-q="' + i + '" data-qf="ai"' + (q.ai ? ' checked' : '') + '><span class="track"></span><span>ตรวจคำตอบด้วย AI</span></label>' +
         
@@ -5491,7 +5491,7 @@ var Admin = (function () {
     var by = { r: 'ตรวจตามกฎคำสะกดใกล้เคียง', a: 'AI (Claude)', g: 'AI (Gemini)', c: 'AI ในแชต (ครูนำผลมาใช้)' }[it.ai.s] || 'AI';
     var verdict = it.ai.d === 'y' ? by + ' ตัดสิน: ถูก' : it.ai.d === 'n' ? by + ' ตัดสิน: ผิด' : by + ' ไม่มั่นใจ — รอครูตัดสิน';
     return '<div class="aibox"><strong>' + verdict + '</strong> (ความมั่นใจ ' + Math.round((it.ai.c || 0) * 100) + '%)' +
-      (it.ai.m ? '<br>เฉลยอ้างอิงที่ตรงกัน: ' + esc(it.ai.m) : '') + (it.ai.r ? '<br>เหตุผล: ' + esc(it.ai.r) : '') + '</div>';
+      (it.ai.m ? (q.keys.length ? '<br>เฉลยอ้างอิงที่ตรงกัน: ' : '<br>หลักอ้างอิงที่ AI ระบุ (ครูควรตรวจสอบ): ') + esc(it.ai.m) : '') + (it.ai.r ? '<br>เหตุผล: ' + esc(it.ai.r) : '') + '</div>';
   }
 
   function fillAttempt(token) {
@@ -5507,7 +5507,7 @@ var Admin = (function () {
         return c ? esc(c.text) + picture(c.image) : '';
       };
       var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : q.type === 'choice' ? choice(it.answer) : esc(it.answer);
-      var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">ครูตรวจเอง</span>');
+      var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">' + (q.ai ? 'ไม่มีเฉลย (AI ตัดสินตามหลักวิชา)' : 'ครูตรวจเอง') + '</span>');
       return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' + picture(q.image) +
         '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' + aiNote(it) +
         '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
