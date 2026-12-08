@@ -3811,6 +3811,7 @@ var Student = (function () {
     clearInterval(X.sendTick);
     stopExam();
     closeModal(false);
+    if (r.ai) api('aiKickMe', { examId: doneId }, { quiet: true, retries: 0 }).catch(function () {}); // ให้ AI ตรวจต่อทันที ไม่ทำให้การส่งช้า
     doneScreen = true; // ถ้าครูประกาศคะแนนตอนนี้ จะกลับหน้าหลักและเด้งคะแนนให้เอง
     $('#app').innerHTML = '<div class="wrap login"><div class="card center"><h1>ส่งข้อสอบเรียบร้อยแล้ว</h1>' +
       '<p>ระบบบันทึกคำตอบของคุณแล้ว ไม่สามารถกลับไปแก้ไขได้</p>' +
@@ -3915,7 +3916,7 @@ var Admin = (function () {
   var prefetched = false;
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 11;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 13;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -5233,7 +5234,9 @@ var Admin = (function () {
         var added = d.rows.filter(function (r) { return r.locked && !before[r.id]; });
         if (added.length) toast('ถูกล็อก: ' + added.map(function (r) { return r.name || r.id; }).join(', '), 'bad');
       }
+      applyLockIntent(d.rows);
       res.data = d;
+      kickAi(d);
       // ไม่วาดใหม่ถ้าข้อมูลเดิม หรือครูกำลังเปิดตัวเลือกอยู่
       if (changed || !$('#resRoom')) renderResultTable();
     }).catch(function (e) {
@@ -5241,6 +5244,18 @@ var Admin = (function () {
       if (quiet !== true) showError(e);
       if (!current.data && res === current && tab === 'results') loadFailed($('#resBody'), e, 'results');
     });
+  }
+
+  /** มีคำตอบที่รอ AI: สั่งให้ตรวจทันที (ไม่ต้องรอตัวตั้งเวลา) แล้วโหลดผลใหม่ */
+  var lastKick = 0;
+  function kickAi(d) {
+    if (!d || !d.aiQ || d.aiProvider === 'none' || !d.rows.some(function (r) { return r.pending > 0; })) return;
+    if (Date.now() - lastKick < 6000) return;
+    lastKick = Date.now();
+    var id = res.examId;
+    api('aiKick', { examId: id }, { quiet: true, retries: 0 }).then(function () {
+      setTimeout(function () { if (tab === 'results' && res.examId === id) loadResults(true); }, 1200);
+    }).catch(function () {});
   }
 
   function shownResults() { return res.data.rows.filter(function (r) { return !res.room || roomKey(r) === res.room; }); }
@@ -5277,11 +5292,28 @@ var Admin = (function () {
 
   function findRow(sid) { return res.data.rows.filter(function (r) { return r.id === sid; })[0]; }
 
+  /** ล็อก/ปลดล็อกแบบเห็นผลทันทีบนหน้าจอ (ส่งคำสั่งเบื้องหลัง ถ้าเซิร์ฟเวอร์คิวยาวจะลองซ้ำเอง ไม่ต้องรอหน้าโหลด) */
+  var lockIntent = {};
+  function applyLockIntent(rows) {
+    var now = Date.now();
+    Object.keys(lockIntent).forEach(function (sid) {
+      var it = lockIntent[sid];
+      if (it.until < now) return delete lockIntent[sid];
+      rows.forEach(function (r) { if (r.id === sid && r.status === 'doing') { r.locked = it.locked; if (!it.locked) r.newDevice = false; } });
+    });
+  }
   function setLock(sid, locked) {
-    api('setLock', { examId: res.examId, studentId: sid, locked: locked }, { retries: 2 }).then(function (r) {
+    var id = res.examId, targets = sid === '*' ? res.data.rows.filter(function (r) { return r.locked && r.status === 'doing' && !r.newDevice; }).map(function (r) { return r.id; }) : [sid];
+    targets.forEach(function (t) { lockIntent[t] = { locked: locked, until: Date.now() + 60000 }; });
+    applyLockIntent(res.data.rows);
+    renderResultTable();
+    toast(locked ? 'กำลังล็อก...' : 'กำลังปลดล็อก...', 'ok');
+    var forget = function () { targets.forEach(function (t) { delete lockIntent[t]; }); };
+    api('setLock', { examId: id, studentId: sid, locked: locked }, { quiet: true, retries: 6 }).then(function (r) {
+      forget();
       toast((locked ? 'ล็อกแล้ว ' : 'ปลดล็อกแล้ว ') + r.count + ' คน' + (r.skipped ? ' · เหลือ ' + r.skipped + ' คนเข้าจากเครื่องอื่น ต้องอนุญาตทีละคน' : ''), 'ok');
-      loadResults();
-    }).catch(showError);
+      loadResults(true);
+    }).catch(function (e) { forget(); loadResults(true); showError(e); });
   }
   App.actions['adm.lock'] = function (el) { setLock(el.dataset.sid, true); };
   App.actions['adm.unlockAll'] = function () { setLock('*', false); };
@@ -5436,11 +5468,33 @@ var Admin = (function () {
     });
   }
 
+  /** ข้อที่รอ AI: สั่งตรวจทันทีและโหลดผลซ้ำทุก 3 วินาที (สูงสุด 15 ครั้ง) แสดงผลเมื่อ AI ตัดสินเสร็จ */
+  function watchAi(me, r, d, token) {
+    var waiting = function (x) { return x.items.some(function (it) { return it.pending && it.question.ai && !it.ai; }); };
+    if (d.aiProvider === 'none' || !waiting(d)) return;
+    var tries = 0;
+    (function tick() {
+      if (!vw || vw !== me || me.token !== token || me.list[me.idx] !== r || ++tries > 15) return;
+      api('aiKick', { examId: me.examId }, { quiet: true, retries: 0 }).catch(function () {}).then(function () {
+        return api('getAttempt', { examId: me.examId, studentId: r.id }, { quiet: true, retries: 0 });
+      }).then(function (nd) {
+        if (!vw || vw !== me || me.token !== token || me.list[me.idx] !== r) return;
+        if (!waiting(nd)) {
+          if (me.saver && me.saver.busy()) return; // ครูกำลังพิมพ์คะแนนอยู่ ไม่วาดทับ
+          me.cache[r.id] = { at: Date.now(), d: nd };
+          if (me.saver) { me.saver.close(); me.saver = null; }
+          return fillAttempt(token);
+        }
+        setTimeout(tick, 3000);
+      }).catch(function () { setTimeout(tick, 4000); });
+    })();
+  }
+
   /** ผลการพิจารณาของ AI พร้อมเหตุผลและเฉลยอ้างอิง (ครูแก้คะแนนทับได้เสมอ) */
   function aiNote(it, d) {
     var q = it.question;
     if (q.type === 'choice' || !q.ai) return '';
-    if (!it.ai) return it.pending ? '<div class="aibox">' + (d.aiProvider === 'none' ? 'ยังไม่ได้ตั้งค่า AI — ข้อนี้รอครูให้คะแนน' : 'AI กำลังตรวจอัตโนมัติ รอสักครู่ (ภายใน 1–2 นาที)') + '</div>' : '';
+    if (!it.ai) return it.pending ? '<div class="aibox">' + (d.aiProvider === 'none' ? 'ยังไม่ได้ตั้งค่า AI — ข้อนี้รอครูให้คะแนน' : 'AI กำลังตรวจ... ผลจะขึ้นเองในไม่กี่วินาที') + '</div>' : '';
     var by = { r: 'ตรวจตามกฎคำสะกดใกล้เคียง', a: 'AI (Claude)', g: 'AI (Gemini)', c: 'AI ในแชต (ครูนำผลมาใช้)' }[it.ai.s] || 'AI';
     var verdict = it.ai.d === 'y' ? by + ' ตัดสิน: ถูก' : it.ai.d === 'n' ? by + ' ตัดสิน: ผิด' : by + ' ไม่มั่นใจ — รอครูตัดสิน';
     return '<div class="aibox"><strong>' + verdict + '</strong> (ความมั่นใจ ' + Math.round((it.ai.c || 0) * 100) + '%)' +
@@ -5470,6 +5524,7 @@ var Admin = (function () {
       (canGrade ? ' <span class="muted">· แก้คะแนนแล้วบันทึกอัตโนมัติทันที</span>' : ' <span class="badge warn">ยังไม่ส่ง (คะแนนชั่วคราว)</span>') + '</p><div id="attAnn"></div></div>' +
       '<div class="attPager"></div>' + items + '<div class="attPager"></div>';
     drawAnnounce(r, canGrade);
+    watchAi(me, r, d, token);
     // ซ่อน/แสดงทีละหน้า ช่องคะแนนทุกหน้ายังอยู่ครบ
     var showPage = function (p) {
       $all('#attBody .att-item').forEach(function (card, n) { card.hidden = Math.floor(n / PAGE_SIZE) !== p; });
