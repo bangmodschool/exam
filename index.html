@@ -3825,7 +3825,6 @@ var Student = (function () {
     clearInterval(X.sendTick);
     stopExam();
     closeModal(false);
-    if (r.ai) api('aiKickMe', { examId: doneId }, { quiet: true, retries: 0 }).catch(function () {}); // ให้ AI ตรวจต่อทันที ไม่ทำให้การส่งช้า
     doneScreen = true; // ถ้าครูประกาศคะแนนตอนนี้ จะกลับหน้าหลักและเด้งคะแนนให้เอง
     $('#app').innerHTML = '<div class="wrap login"><div class="card center"><h1>ส่งข้อสอบเรียบร้อยแล้ว</h1>' +
       '<p>ระบบบันทึกคำตอบของคุณแล้ว ไม่สามารถกลับไปแก้ไขได้</p>' +
@@ -3930,7 +3929,7 @@ var Admin = (function () {
   var prefetched = false;
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 15;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 16;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -4203,7 +4202,7 @@ var Admin = (function () {
       q.choices = [];
       for (var i = 0; i < newChoiceCount; i++) q.choices.push(newChoice());
       q.correct = '';
-    } else q.keys = [];
+    } else { q.keys = []; q.ai = true; } // ยอมรับคำสะกดใกล้เคียงเฉลยเป็นค่าเริ่มต้น
     return q;
   }
 
@@ -4442,11 +4441,11 @@ var Admin = (function () {
             imageSlot(i, j) + '</div>';
         }).join('');
     } else {
-      body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ' + (q.ai ? 'AI ตัดสินเองตามหลักวิชา (ครูแก้คะแนนทับได้)' : 'ครูตรวจให้คะแนนเอง') +
+      body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ครูตรวจให้คะแนนเอง' +
         '<textarea data-q="' + i + '" data-qf="keys">' + esc((q.keys || []).join('\n')) + '</textarea></label>' +
-        '<label class="switch"><input type="checkbox" role="switch" data-q="' + i + '" data-qf="ai"' + (q.ai ? ' checked' : '') + '><span class="track"></span><span>ตรวจคำตอบด้วย AI</span></label>' +
+        '<label class="switch"><input type="checkbox" role="switch" data-q="' + i + '" data-qf="ai"' + (q.ai ? ' checked' : '') + '><span class="track"></span><span>ยอมรับคำสะกดใกล้เคียงเฉลย</span></label>' +
         
-        '<div class="muted">ตรวจอัตโนมัติแบบข้อความตรงกัน (ไม่สนตัวพิมพ์เล็กใหญ่และช่องว่างส่วนเกิน) ครูแก้คะแนนรายคนได้ภายหลัง</div>';
+        '<div class="muted">ตรวจอัตโนมัติทันทีตอนส่ง: ตรงเฉลยโดยไม่สนตัวพิมพ์และช่องว่าง ' + (q.ai ? 'และสะกดต่างเล็กน้อย (ไม่นับวรรณยุกต์ ช่องว่าง เครื่องหมาย หรือผิด 1–2 ตัวอักษรในคำยาว ตัวเลขต้องตรงเป๊ะ)' : '') + ' ครูแก้คะแนนรายคนได้ภายหลัง</div>';
     }
     // --d / --m = ตำแหน่งของกล่องแก้ไขบนจอกว้าง (ใต้แถว) และจอมือถือ (ใต้ข้อนั้น)
     return '<div class="card qcard" style="--d:' + ((pairStart + 1) * 2 + 1) + ';--m:' + (i * 2 + 1) + '"><div class="row between"><strong>แก้ไขข้อ ' + (i + 1) + '</strong><div class="row">' +
@@ -5250,7 +5249,6 @@ var Admin = (function () {
       }
       applyLockIntent(d.rows);
       res.data = d;
-      kickAi(d);
       // ไม่วาดใหม่ถ้าข้อมูลเดิม หรือครูกำลังเปิดตัวเลือกอยู่
       if (changed || !$('#resRoom')) renderResultTable();
     }).catch(function (e) {
@@ -5258,18 +5256,6 @@ var Admin = (function () {
       if (quiet !== true) showError(e);
       if (!current.data && res === current && tab === 'results') loadFailed($('#resBody'), e, 'results');
     });
-  }
-
-  /** มีคำตอบที่รอ AI: สั่งให้ตรวจทันที (ไม่ต้องรอตัวตั้งเวลา) แล้วโหลดผลใหม่ */
-  var lastKick = 0;
-  function kickAi(d) {
-    if (!d || !d.aiQ || d.aiProvider === 'none' || !d.rows.some(function (r) { return r.pending > 0; })) return;
-    if (Date.now() - lastKick < 6000) return;
-    lastKick = Date.now();
-    var id = res.examId;
-    api('aiKick', { examId: id }, { quiet: true, retries: 0 }).then(function () {
-      setTimeout(function () { if (tab === 'results' && res.examId === id) loadResults(true); }, 1200);
-    }).catch(function () {});
   }
 
   function shownResults() { return res.data.rows.filter(function (r) { return !res.room || roomKey(r) === res.room; }); }
@@ -5375,9 +5361,7 @@ var Admin = (function () {
         (r.status === 'submitted' ? '<button class="small" data-act="adm.annRow"' + a + '>' + (r.announced ? 'ยกเลิกประกาศ' : 'ประกาศคะแนน') + '</button> ' : '') +
         (r.status === 'none' ? '' : '<button class="small" data-act="adm.view"' + a + '>ดู/ตรวจ</button> <button class="small danger" data-act="adm.resetAtt"' + a + '>ให้สอบใหม่</button>') + '</td></tr>';
     }).join('');
-    var aiWarn = !res.data.aiQ ? '' : res.data.aiError ? '<div class="note warn">AI ตรวจไม่สำเร็จ: ' + esc(res.data.aiError) + '</div>'
-      : res.data.aiProvider === 'none' ? '<div class="note warn">ข้อสอบนี้เปิดตรวจด้วย AI แต่ยังไม่ได้ตั้งค่า AI (GEMINI_API_KEY ในหน้า Script properties ดู README) ข้อที่ไม่ตรงเฉลยจะรอครูให้คะแนน</div>' : '';
-    $('#resBody').innerHTML = lockedPanel() + aiWarn + '<div class="card"><div class="row between"><div class="row">' +
+    $('#resBody').innerHTML = lockedPanel() + '<div class="card"><div class="row between"><div class="row">' +
       '<select id="resRoom" style="width:auto"><option value="">ทุกห้อง</option>' + Object.keys(rooms).map(function (r) { return '<option value="' + esc(r) + '"' + (res.room === r ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
       '<span>ส่งแล้ว ' + scores.length + ' / ' + rows.length + ' คน · เฉลี่ย ' + avg + ' · สูงสุด ' + (scores.length ? Math.max.apply(null, scores) : '-') + ' · ต่ำสุด ' + (scores.length ? Math.min.apply(null, scores) : '-') + '</span></div>' +
       '<div class="row"><span class="badge ok">อัปเดตอัตโนมัติ</span><button data-act="adm.refreshRes">รีเฟรช</button><button data-act="adm.regrade">ตรวจคะแนนใหม่</button><button data-act="adm.annAll">ประกาศคะแนน</button><button data-act="adm.report">พิมพ์รายงาน</button>' +
@@ -5482,38 +5466,13 @@ var Admin = (function () {
     });
   }
 
-  /** ข้อที่รอ AI: สั่งตรวจทันทีและโหลดผลซ้ำทุก 3 วินาที (สูงสุด 15 ครั้ง) แสดงผลเมื่อ AI ตัดสินเสร็จ */
-  function watchAi(me, r, d, token) {
-    var waiting = function (x) { return x.items.some(function (it) { return it.pending && it.question.ai && !it.ai; }); };
-    if (d.aiProvider === 'none' || !waiting(d)) return;
-    var tries = 0;
-    (function tick() {
-      if (!vw || vw !== me || me.token !== token || me.list[me.idx] !== r) return;
-      if (++tries > 15) { if (me.cache[r.id]) { me.cache[r.id].d.aiGaveUp = true; fillAttempt(token); } return; }
-      api('aiKick', { examId: me.examId }, { quiet: true, retries: 0 }).catch(function () {}).then(function () {
-        return api('getAttempt', { examId: me.examId, studentId: r.id }, { quiet: true, retries: 0 });
-      }).then(function (nd) {
-        if (!vw || vw !== me || me.token !== token || me.list[me.idx] !== r) return;
-        if (!waiting(nd) || nd.aiError) {
-          if (me.saver && me.saver.busy()) return; // ครูกำลังพิมพ์คะแนนอยู่ ไม่วาดทับ
-          me.cache[r.id] = { at: Date.now(), d: nd };
-          if (me.saver) { me.saver.close(); me.saver = null; }
-          return fillAttempt(token);
-        }
-        setTimeout(tick, 3000);
-      }).catch(function () { setTimeout(tick, 4000); });
-    })();
-  }
-
-  /** ผลการพิจารณาของ AI พร้อมเหตุผลและเฉลยอ้างอิง (ครูแก้คะแนนทับได้เสมอ) */
-  function aiNote(it, d) {
+  /** ข้อที่ระบบยอมรับเพราะสะกดใกล้เคียงเฉลย (หรือผลที่ AI ตัดสินไว้ในรุ่นก่อน) ครูแก้คะแนนทับได้เสมอ */
+  function aiNote(it) {
     var q = it.question;
-    if (q.type === 'choice' || !q.ai) return '';
-    if (!it.ai) return it.pending ? '<div class="aibox">' + (d.aiProvider === 'none' ? 'ยังไม่ได้ตั้งค่า AI — ข้อนี้รอครูให้คะแนน' : d.aiError ? '<strong>AI ตรวจไม่สำเร็จ:</strong> ' + esc(d.aiError) + '<br>ข้อนี้รอครูให้คะแนน (หลังแก้แล้วเปิดหน้านี้ใหม่ ระบบจะลองใหม่เอง)' : d.aiGaveUp ? 'AI ยังไม่ตอบกลับ เปิดหน้านี้ใหม่เพื่อลองอีกครั้ง หรือให้คะแนนเองได้' : 'AI กำลังตรวจ... ผลจะขึ้นเองในไม่กี่วินาที') + '</div>' : '';
-    var by = { r: 'ตรวจตามกฎคำสะกดใกล้เคียง', a: 'AI (Claude)', g: 'AI (Gemini)', c: 'AI ในแชต (ครูนำผลมาใช้)' }[it.ai.s] || 'AI';
-    var verdict = it.ai.d === 'y' ? by + ' ตัดสิน: ถูก' : it.ai.d === 'n' ? by + ' ตัดสิน: ผิด' : by + ' ไม่มั่นใจ — รอครูตัดสิน';
-    return '<div class="aibox"><strong>' + verdict + '</strong> (ความมั่นใจ ' + Math.round((it.ai.c || 0) * 100) + '%)' +
-      (it.ai.m ? (q.keys.length ? '<br>เฉลยอ้างอิงที่ตรงกัน: ' : '<br>หลักอ้างอิงที่ AI ระบุ (ครูควรตรวจสอบ): ') + esc(it.ai.m) : '') + (it.ai.r ? '<br>เหตุผล: ' + esc(it.ai.r) : '') + '</div>';
+    if (q.type === 'choice') return '';
+    if (it.near) return '<div class="aibox"><strong>ยอมรับตามกฎคำสะกดใกล้เคียง</strong><br>ตรงกับเฉลย: ' + esc(it.near.m) + '<br>' + esc(it.near.r) + '</div>';
+    if (it.ai && (it.ai.d === 'y' || it.ai.d === 'n')) return '<div class="aibox"><strong>ผลที่ตัดสินไว้ก่อนหน้า (AI): ' + (it.ai.d === 'y' ? 'ถูก' : 'ผิด') + '</strong>' + (it.ai.r ? '<br>เหตุผล: ' + esc(it.ai.r) : '') + '</div>';
+    return '';
   }
 
   function fillAttempt(token) {
@@ -5529,9 +5488,9 @@ var Admin = (function () {
         return c ? esc(c.text) + picture(c.image) : '';
       };
       var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : q.type === 'choice' ? choice(it.answer) : esc(it.answer);
-      var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">' + (q.ai ? 'ไม่มีเฉลย (AI ตัดสินตามหลักวิชา)' : 'ครูตรวจเอง') + '</span>');
+      var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">' + 'ครูตรวจเอง' + '</span>');
       return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' + picture(q.image) +
-        '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' + aiNote(it, d) +
+        '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' + aiNote(it) +
         '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
         (it.pending ? ' <span class="badge warn pend">รอตรวจ</span>' : '') + ' <span class="sv muted"></span></div></div>';
     }).join('');
@@ -5539,7 +5498,6 @@ var Admin = (function () {
       (canGrade ? ' <span class="muted">· แก้คะแนนแล้วบันทึกอัตโนมัติทันที</span>' : ' <span class="badge warn">ยังไม่ส่ง (คะแนนชั่วคราว)</span>') + '</p><div id="attAnn"></div></div>' +
       '<div class="attPager"></div>' + items + '<div class="attPager"></div>';
     drawAnnounce(r, canGrade);
-    watchAi(me, r, d, token);
     // ซ่อน/แสดงทีละหน้า ช่องคะแนนทุกหน้ายังอยู่ครบ
     var showPage = function (p) {
       $all('#attBody .att-item').forEach(function (card, n) { card.hidden = Math.floor(n / PAGE_SIZE) !== p; });
