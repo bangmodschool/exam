@@ -101,6 +101,14 @@
   }
   .choice-row { display: flex; gap: .5rem; align-items: center; margin-bottom: .4rem; }
   .choice-row input[type=text] { flex: 1; min-width: 0; }
+  .choice-row { padding: .3rem .4rem; border-radius: 10px; border: 1px solid transparent; }
+  .choice-row.cor { background: #e6f6ec; border-color: #9fd6b3; }
+  .choice-row.wrong { background: #fdecec; border-color: #f3c3c3; }
+  .okmark { flex: none; position: relative; display: inline-flex; cursor: pointer; }
+  .okmark input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .okmark .tick { width: 30px; height: 30px; border-radius: 8px; border: 2px solid #d99a9a; background: #fff; color: transparent; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; }
+  .okmark input:checked + .tick { background: #1b8a4b; border-color: #1b8a4b; color: #fff; }
+  .okmark input:focus-visible + .tick { outline: 3px solid var(--brand); outline-offset: 2px; }
   .choice-row button { flex: none; white-space: nowrap; }
   .addimg { color: var(--brand); border-color: var(--brand); font-weight: 600; white-space: nowrap; }
   .addimg.on { background: var(--brand-soft); }
@@ -123,8 +131,8 @@
   .examhead:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; border-radius: 6px; }
   .examhead::after { content: '▼'; font-size: .7em; color: var(--muted, #667); margin-left: auto; padding-left: .5rem; }
   .examhead[aria-expanded="true"]::after { content: '▲'; }
-  .examhead .badge { order: 2; }
-  .examhead::after { order: 3; }
+  .examhead .badge { flex: none; }
+  .examhead .examtitle { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .examdetail { margin-top: .6rem; padding-top: .6rem; border-top: 1px solid var(--line); }
   .setstoggle::after { content: ' ▼'; font-size: .75em; }
   .setstoggle[aria-expanded="true"]::after { content: ' ▲'; }
@@ -4261,7 +4269,7 @@ var Admin = (function () {
   var prefetched = false;
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 17;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 18;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -4478,8 +4486,8 @@ var Admin = (function () {
       var open = e.status === 'open';
       var id = ' data-id="' + esc(e.id) + '"';
       var expanded = shown.length === 1 ? examOpen[e.id] !== false : !!examOpen[e.id]; // มีข้อสอบเดียวกางให้เลย
-      var head = '<button type="button" class="examhead" data-act="adm.toggleExam"' + id + ' aria-expanded="' + expanded + '"><span class="examtitle">' + esc(e.title) + '</span>' +
-        '<span class="badge ' + (open ? 'ok' : '') + '">' + (open ? 'เปิดสอบ' : 'ปิด') + '</span></button>';
+      var head = '<button type="button" class="examhead" data-act="adm.toggleExam"' + id + ' aria-expanded="' + expanded + '">' +
+        '<span class="badge ' + (open ? 'ok' : '') + '">' + (open ? 'เปิดสอบ' : 'ปิด') + '</span><span class="examtitle">' + esc(e.title) + '</span></button>';
       if (!expanded) return '<div class="card examcard">' + head + '</div>';
       return '<div class="card examcard">' + head + '<div class="examdetail"><div class="row between"><div>' +
         '<div class="muted">วิชา ' + esc(e.subject) + ' · ' + e.questionCount + ' ข้อ · ' + e.duration + ' นาที</div>' +
@@ -4502,6 +4510,7 @@ var Admin = (function () {
 
   App.actions['adm.toggleExam'] = function (el) {
     var id = el.dataset.id, cur = examListSingle() ? examOpen[id] !== false : !!examOpen[id];
+    examOpen = {};            // กางทีละข้อสอบ: กดข้อไหนก็ย่อข้ออื่นทั้งหมด
     examOpen[id] = !cur;
     renderExams();
   };
@@ -4540,6 +4549,24 @@ var Admin = (function () {
 
   /* ===================== แก้ไขข้อสอบ ===================== */
 
+  /** ตัวเลือกที่ถูก (ได้หลายตัว; ข้อสอบรุ่นเก่ามี correct ตัวเดียว) */
+  function correctSet(q) { return q.corrects && q.corrects.length ? q.corrects : q.correct ? [q.correct] : []; }
+  function setCorrect(q, id, on) {
+    var set = correctSet(q).filter(function (x) { return x !== id; });
+    if (on) set.push(id);
+    // เรียงตามลำดับตัวเลือก
+    var order = (q.choices || []).map(function (c) { return c.id; });
+    set.sort(function (x, y) { return order.indexOf(x) - order.indexOf(y); });
+    q.corrects = set; q.correct = set[0] || '';
+  }
+  /** ระบายสีตัวเลือกของข้อ i: ถูก = เขียวอ่อน, อื่น ๆ = แดงอ่อน (ไม่ต้องวาดหน้าใหม่) */
+  function paintChoices(i) {
+    $all('#editor input[data-qf="correct"][data-q="' + i + '"]').forEach(function (b) {
+      var row = b.closest('.choice-row'); if (!row) return;
+      row.classList.toggle('cor', b.checked); row.classList.toggle('wrong', !b.checked);
+    });
+    refreshMini(i);
+  }
   function newChoice() { return { id: uid('c'), text: '' }; }
 
   function newQuestion(type) {
@@ -4547,7 +4574,7 @@ var Admin = (function () {
     if (type === 'choice') {
       q.choices = [];
       for (var i = 0; i < newChoiceCount; i++) q.choices.push(newChoice());
-      q.correct = '';
+      q.correct = ''; q.corrects = [];
     } else { q.keys = []; q.ai = true; } // ยอมรับคำสะกดใกล้เคียงเฉลยเป็นค่าเริ่มต้น
     return q;
   }
@@ -4827,7 +4854,7 @@ var Admin = (function () {
     if (!(Number(q.points) > 0)) return 'ยังไม่ใส่คะแนน';
     if (q.type === 'choice') {
       if (q.choices.some(function (c) { return !String(c.text).trim() && !String(c.image || '').trim(); })) return 'ตัวเลือกว่าง';
-      if (!q.correct) return 'ยังไม่เลือกเฉลย';
+      if (!correctSet(q).length) return 'ยังไม่เลือกเฉลย';
     }
     return '';
   }
@@ -4858,9 +4885,10 @@ var Admin = (function () {
     var body;
     if (q.type === 'choice') {
       body = '<label class="field">จำนวนตัวเลือก <select data-q="' + i + '" data-qf="count" style="width:auto">' + countOptions(q.choices.length) + '</select></label>' +
-        '<div class="muted">กดวงกลมหน้าตัวเลือกที่ถูกต้อง</div>' +
+        '<div class="muted">ตั้งค่าตัวเลือกที่ถูกต้อง (ติ๊กถูกได้มากกว่า 1 ตัวเลือก — นักเรียนเลือกตัวใดตัวหนึ่งที่ถูกก็ได้คะแนนเต็มข้อ)</div>' +
         q.choices.map(function (c, j) {
-          return '<div class="choice-item"><div class="choice-row"><input type="radio" name="correct' + i + '" data-q="' + i + '" data-qf="correct" value="' + esc(c.id) + '"' + (q.correct === c.id ? ' checked' : '') + ' aria-label="ตัวเลือกที่ถูก">' +
+          var isOk = correctSet(q).indexOf(c.id) >= 0;
+          return '<div class="choice-item"><div class="choice-row ' + (isOk ? 'cor' : 'wrong') + '"><label class="okmark" title="ตั้งเป็นตัวเลือกที่ถูกต้อง"><input type="checkbox" data-q="' + i + '" data-qf="correct" value="' + esc(c.id) + '"' + (isOk ? ' checked' : '') + ' aria-label="ตั้งเป็นตัวเลือกที่ถูกต้อง"><span class="tick" aria-hidden="true">✓</span></label>' +
             '<input type="text" data-q="' + i + '" data-c="' + j + '" value="' + esc(c.text) + '" placeholder="ตัวเลือกที่ ' + (j + 1) + (c.image ? ' (มีรูปแล้ว เว้นว่างได้)' : '') + '">' +
             imageButton(i, j) +
             '<button class="small danger" data-act="adm.delChoice"' + a + ' data-j="' + j + '"' + (q.choices.length <= 2 ? ' disabled' : '') + '>ลบ</button></div>' +
@@ -5170,7 +5198,7 @@ var Admin = (function () {
       if (el.dataset.c !== undefined) { q.choices[Number(el.dataset.c)].text = el.value; updateMathPreview(el); }
       else if (qf === 'keys') q.keys = el.value.split('\n');
       else if (qf === 'ai') q.ai = el.checked;
-      else if (qf === 'correct') q.correct = el.value;
+      else if (qf === 'correct') { setCorrect(q, el.value, el.checked); paintChoices(Number(el.dataset.q)); }
       else if (qf === 'count') {
         if (e.type !== 'change') return;
         var n = Number(el.value);
@@ -5183,7 +5211,7 @@ var Admin = (function () {
         if (q.type === 'choice' && !q.choices) {
           var fresh = newQuestion('choice');
           q.choices = fresh.choices;
-          q.correct = '';
+          q.correct = ''; q.corrects = [];
         }
         if (q.type === 'text' && !q.keys) q.keys = [];
         renderQuestions();
@@ -5239,7 +5267,7 @@ var Admin = (function () {
     changeQuestions(function (qs) {
       var q = qs[Number(el.dataset.i)];
       var removed = q.choices.splice(Number(el.dataset.j), 1)[0];
-      if (q.correct === removed.id) q.correct = '';
+      setCorrect(q, removed.id, false);
     });
   };
   App.actions['adm.back'] = function () { leaveGuard(function () { ed = null; render(); refresh(true); }); };
@@ -5268,7 +5296,7 @@ var Admin = (function () {
       entry.duration = Number(saving.duration);
       entry.questionCount = saving.questions.length;
       if (!old) data.exams.unshift(entry);
-      examOpen[saving.id] = true; // บันทึกแล้วกางข้อสอบนี้ให้เห็นผล
+      examOpen = {}; examOpen[saving.id] = true; // บันทึกแล้วกางข้อสอบนี้ให้เห็นผล
       render();
       refresh(true);
     }).catch(function (e) {
@@ -5788,6 +5816,7 @@ var Admin = (function () {
         '<td style="white-space:nowrap">' + (r.status !== 'doing' ? '' : r.locked ? '<button class="small primary" data-act="adm.unlock"' + a + '>ปลดล็อก</button> ' : '<button class="small" data-act="adm.lock"' + a + '>ล็อก</button> ') +
         '<button class="small" data-act="adm.msgOne"' + a + '>ส่งข้อความ</button> ' +
         (r.status === 'submitted' ? '<button class="small" data-act="adm.annRow"' + a + '>' + (r.announced ? 'ยกเลิกประกาศ' : 'ประกาศคะแนน') + '</button> ' : '') +
+        (r.tries > 1 ? '<button class="small" data-act="adm.history"' + a + '>ประวัติการสอบ (' + r.tries + ')</button> ' : '') +
         (r.status === 'none' ? '' : '<button class="small" data-act="adm.view"' + a + '>ดู/ตรวจ</button> <button class="small danger" data-act="adm.resetAtt"' + a + '>ให้สอบใหม่</button>') + '</td></tr>';
     }).join('');
     $('#resBody').innerHTML = lockedPanel() + '<div class="card"><div class="row between"><div class="row">' +
@@ -5815,9 +5844,22 @@ var Admin = (function () {
     modal({ title: 'สั่งส่งข้อสอบ', danger: true, ok: 'ส่งทั้งหมด', body: '<p>ส่งข้อสอบแทนทุกคนที่กำลังสอบชุดนี้ (ทุกห้อง) โดยใช้คำตอบที่บันทึกขึ้นระบบล่าสุด</p><div class="note warn">ถ้าต้องการคำตอบล่าสุด ให้กด "ปิดสอบ" ก่อน รอประมาณ 1 นาที (เครื่องนักเรียนจะบันทึกคำตอบ) แล้วจึงสั่งส่ง</div>' })
       .then(function (ok) { if (ok) api('forceSubmit', { examId: res.examId }).then(function (r) { toast('ส่งแล้ว ' + r.count + ' คน', 'ok'); loadResults(); }).catch(showError); });
   };
+  App.actions['adm.history'] = function (el) {
+    var sid = el.dataset.sid, r = findRow(sid);
+    api('getHistory', { examId: res.examId, studentId: sid }).then(function (d) {
+      var day = function (ms) { if (!ms) return '-'; var p = thParts(ms); return p.d + ' ' + TH_MONTHS_SHORT[p.m] + ' ' + (p.y + 543); };
+      var rows = d.attempts.map(function (t) {
+        var when = t.startedAt ? fmtTime(t.startedAt) + (t.submittedAt ? ' – ' + fmtTime(t.submittedAt) : '') : '-';
+        var sc = t.score === null ? '<span class="badge warn">' + (t.status === 'doing' ? 'กำลังสอบ' : '-') + '</span>' : '<strong>' + t.score + ' / ' + t.max + '</strong>' + (t.pending ? ' <span class="badge warn">รอตรวจ ' + t.pending + ' ข้อ</span>' : '');
+        return '<tr><td>สอบครั้งที่ ' + t.n + (t.current ? ' <span class="badge ok">ล่าสุด</span>' : '') + '</td><td>' + esc(day(t.startedAt)) + '</td><td style="white-space:nowrap">' + esc(when) + '</td><td>' + sc + '</td></tr>';
+      }).join('');
+      modal({ title: 'ประวัติการสอบ: ' + ((r && r.name) || sid), ok: false, cancel: 'ปิด', wide: true,
+        body: '<div class="table-wrap"><table><thead><tr><th>ครั้งที่</th><th>วันที่สอบ</th><th>เวลา</th><th>คะแนนที่ได้</th></tr></thead><tbody>' + rows + '</tbody></table></div>' });
+    }).catch(showError);
+  };
   App.actions['adm.resetAtt'] = function (el) {
     var sid = el.dataset.sid;
-    modal({ title: 'ให้สอบใหม่', danger: true, ok: 'ลบและให้สอบใหม่', body: '<p>ลบคำตอบและคะแนนของรหัส ' + esc(sid) + ' ในชุดนี้ นักเรียนจะเริ่มสอบใหม่ได้</p>' })
+    modal({ title: 'ให้สอบใหม่', danger: true, ok: 'ลบและให้สอบใหม่', body: '<p>ลบคำตอบของรหัส ' + esc(sid) + ' ในชุดนี้ นักเรียนจะเริ่มสอบใหม่ได้ (คะแนนครั้งที่สอบไปแล้วจะเก็บไว้ในปุ่ม "ประวัติการสอบ")</p>' })
       .then(function (ok) { if (ok) api('resetAttempt', { examId: res.examId, studentId: sid }).then(loadResults).catch(showError); });
   };
   var scoreBusy = 0; // จำนวนหน้าตรวจที่ยังมีคะแนนรอบันทึก (กันปิดหน้าต่างก่อนบันทึกเสร็จ)
@@ -5917,7 +5959,7 @@ var Admin = (function () {
         return c ? Tex.rich(c.text) + picture(c.image) : '';
       };
       var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : q.type === 'choice' ? choice(it.answer) : esc(it.answer);
-      var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">' + 'ครูตรวจเอง' + '</span>');
+      var key = q.type === 'choice' ? correctSet(q).map(choice).join(' <span class="muted">หรือ</span> ') : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">' + 'ครูตรวจเอง' + '</span>');
       return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + Tex.rich(q.text) + '</div>' + picture(q.image) +
         '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' + aiNote(it) +
         '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
@@ -6219,7 +6261,7 @@ var Admin = (function () {
         }
         var allOk = true;
         item.dist = q.choices.map(function (c, ci) {
-          var d = { label: OPT_LETTERS[ci] || String(ci + 1), text: c.text, correct: c.id === q.correct, pct: n ? cnt[c.id] / n : 0, up: up[c.id], low: low[c.id], ok: true, why: '' };
+          var d = { label: OPT_LETTERS[ci] || String(ci + 1), text: c.text, correct: correctSet(q).indexOf(c.id) >= 0, pct: n ? cnt[c.id] / n : 0, up: up[c.id], low: low[c.id], ok: true, why: '' };
           if (!d.correct && n) {
             if (d.pct < 0.05) { d.ok = false; d.why = 'เลือก < 5%'; }
             else if (upper && !(d.low > d.up)) { d.ok = false; d.why = 'กลุ่มต่ำเลือกไม่มากกว่ากลุ่มสูง'; }
@@ -6646,6 +6688,9 @@ var Admin = (function () {
       }).join('') + '</div>';
   }
 
+  var teacherOpen = '';          // บัญชีครูที่กางอยู่ (ทีละบัญชี)
+  App.actions['adm.toggleTeacherCard'] = function (el) { teacherOpen = teacherOpen === el.dataset.id ? '' : el.dataset.id; renderTeachers(); };
+
   function renderTeachers() {
     if (teacherForm) return renderTeacherForm();
     var head = '<div class="row between"><h2>บัญชีครู</h2><button class="primary" data-act="adm.newTeacher">+ เพิ่มครู</button></div>' +
@@ -6653,11 +6698,14 @@ var Admin = (function () {
     if (teachers === null) return void ($('#content').innerHTML = head + '<div class="card center muted">กำลังโหลด...</div>');
     var list = teachers.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'th'); }).map(function (t) {
       var id = ' data-id="' + esc(t.id) + '"';
-      return '<div class="card teacher"><div class="row between"><div><h3>' + esc(t.name) + ' <span class="badge ' + (t.active ? 'ok' : 'bad') + '">' + (t.active ? 'ใช้งาน' : 'ระงับ') + '</span></h3>' +
+      var open = teacherOpen === t.id;
+      var hd = '<button type="button" class="examhead" data-act="adm.toggleTeacherCard"' + id + ' aria-expanded="' + open + '"><span class="badge ' + (t.active ? 'ok' : 'bad') + '">' + (t.active ? 'ใช้งาน' : 'ระงับ') + '</span><span class="examtitle">' + esc(t.name) + '</span></button>';
+      if (!open) return '<div class="card teacher">' + hd + '</div>';
+      return '<div class="card teacher">' + hd + '<div class="examdetail"><div class="row between"><div>' +
         '<div class="muted">ห้องที่ดูแล: ' + esc(roomsText(t.rooms)) + '</div><div class="muted">ข้อสอบ ' + t.exams + ' ชุด</div></div>' +
         '<div class="row"><button data-act="adm.editTeacher"' + id + '>แก้ไข / เปลี่ยนรหัส</button>' +
         '<button data-act="adm.toggleTeacher"' + id + '>' + (t.active ? 'ระงับ' : 'เปิดใช้') + '</button>' +
-        '<button class="danger" data-act="adm.delTeacher"' + id + '>ลบ</button></div></div></div>';
+        '<button class="danger" data-act="adm.delTeacher"' + id + '>ลบ</button></div></div></div></div>';
     }).join('');
     $('#content').innerHTML = head + (list || '<div class="card center muted">ยังไม่มีบัญชีครู กด "+ เพิ่มครู"</div>');
   }
