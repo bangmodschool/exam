@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ระบบสอบออนไลน์</title>
   <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- แสดงสูตรคณิตศาสตร์/เคมี (KaTeX) ถ้าโหลดไม่ได้จะแสดงโค้ดสูตรตามที่พิมพ์ -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js" onload="window.texReady&&texReady()"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/contrib/mhchem.min.js" onload="window.texReady&&texReady()"></script>
 <style>
   :root {
     --bg: #f3f5f9; --card: #fff; --ink: #1c2434; --muted: #667085; --line: #dde2ea;
@@ -152,6 +156,17 @@
   .qnav button.flag::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: #e08a00; }
   .qnav button.current { outline: 3px solid var(--brand); }
   .qtext { font-size: 1.1rem; margin: .5rem 0 1rem; }
+  .tex.disp { display: block; margin: .4rem 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+  .tex .katex { font-size: 1.08em; }
+  .mathprev { margin-top: .35rem; padding: .4rem .6rem; border: 1px dashed var(--line); border-radius: 8px; background: #fafbfd; }
+  .mathprev:empty { display: none; }
+  .mathprev::before { content: 'ตัวอย่างที่นักเรียนเห็น'; display: block; font-size: .75rem; color: var(--muted, #667); margin-bottom: .15rem; }
+  .sympal { position: fixed; z-index: 60; right: 12px; bottom: 12px; width: min(440px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.22); padding: .6rem .75rem; }
+  .sympal h4 { margin: .5rem 0 .25rem; font-size: .85rem; color: var(--muted, #667); }
+  .sympal .sy { display: flex; flex-wrap: wrap; gap: 3px; }
+  .sympal .sy button { min-width: 34px; padding: .25rem .4rem; font-size: 1rem; }
+  .sympal .sy button.tpl { font-size: .85rem; }
+  @media print { .sympal { display: none; } }
   .qimage { max-width: 100%; max-height: 200px; display: block; margin-bottom: .75rem; cursor: zoom-in; border: 1px solid var(--line); border-radius: 6px; }
   .option { display: flex; gap: .7rem; align-items: flex-start; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 10px; margin-bottom: .5rem; cursor: pointer; }
   .option input { margin-top: .2rem; }
@@ -2867,6 +2882,312 @@ App.start = function () {
   }).catch(showError);
 };
 App.actions['app.retry'] = function () { App.start(); };
+
+/* ===================== สูตรคณิตศาสตร์ / วิทยาศาสตร์ =====================
+ * พิมพ์สูตร LaTeX ในคำถามหรือตัวเลือกโดยครอบด้วย $...$ (ในบรรทัด) หรือ $$...$$ (กลางบรรทัด)
+ * หรือ \(...\) และ \[...\] แล้วหน้าสอบจะแสดงเป็นสูตร ส่วนข้อความอื่นแสดงตามที่พิมพ์ทุกตัวอักษร
+ * (ตัวอักษรพิเศษ เช่น ≤ ≥ ∑ √ π x² H₂O เก็บและแสดงตามเดิมโดยไม่ต้องใช้ LaTeX)
+ * วางสูตรจากเว็บ/Word: แปลงเป็น LaTeX ให้อัตโนมัติ (ดู Tex.fromHtml) */
+var Tex = {};
+
+/** หาตำแหน่งปิดสูตร (ข้ามตัวที่ขึ้นต้นด้วย \ ) คืน -1 ถ้าไม่เจอ */
+Tex.findClose = function (s, from, close) {
+  for (var i = from; i < s.length; i++) {
+    if (s.substr(i, close.length) === close) {
+      if (close !== '$') return i;
+      // $...$ ในบรรทัด: ห้ามขึ้นต้น/ลงท้ายด้วยช่องว่าง และห้ามมีตัวเลขตามหลัง ($5 กับ $10 ไม่ใช่สูตร)
+      var inner = s.slice(from, i);
+      if (!inner || /^\s/.test(inner) || /\s$/.test(inner) || /^[0-9]/.test(s.charAt(i + 1)) || /\n\s*\n/.test(inner)) { if (/\n\s*\n/.test(inner)) return -1; continue; }
+      return i;
+    }
+    if (s.charAt(i) === '\\') i++;
+  }
+  return -1;
+};
+
+/** แยกข้อความเป็นส่วนธรรมดา {t} และส่วนสูตร {m, d, raw} */
+Tex.split = function (s) {
+  s = String(s === null || s === undefined ? '' : s);
+  var out = [], buf = '', i = 0;
+  function flush() { if (buf) { out.push({ t: buf }); buf = ''; } }
+  while (i < s.length) {
+    var c = s.charAt(i), two = s.substr(i, 2), open = 0, close = '', disp = false;
+    if (c === '\\' && s.charAt(i + 1) === '$') { buf += '$'; i += 2; continue; }
+    if (two === '$$') { open = 2; close = '$$'; disp = true; }
+    else if (two === '\\[') { open = 2; close = '\\]'; disp = true; }
+    else if (two === '\\(') { open = 2; close = '\\)'; }
+    else if (c === '$') { open = 1; close = '$'; }
+    if (open) {
+      var j = Tex.findClose(s, i + open, close);
+      if (j > i + open - 1 && s.slice(i + open, j).trim() !== '') {
+        flush();
+        out.push({ m: s.slice(i + open, j), d: disp, raw: s.slice(i, j + close.length) });
+        i = j + close.length;
+        continue;
+      }
+    }
+    buf += c; i++;
+  }
+  flush();
+  return out;
+};
+
+Tex.hasMath = function (s) { return Tex.split(s).some(function (p) { return p.m !== undefined; }); };
+
+/** ข้อความ -> HTML ปลอดภัย (ส่วนธรรมดา escape ส่วนสูตรรอ KaTeX; ถ้าโหลด KaTeX ไม่ได้จะเห็นโค้ดสูตรตามเดิม) */
+Tex.rich = function (s) {
+  return Tex.split(s).map(function (p) {
+    if (p.m === undefined) return esc(p.t);
+    return '<span class="tex' + (p.d ? ' disp' : '') + '" data-d="' + (p.d ? 1 : 0) + '" data-src="' + esc(p.m) + '">' + esc(p.raw) + '</span>';
+  }).join('');
+};
+
+Tex.render = function (root) {
+  if (!window.katex) return;
+  $all('.tex:not([data-ok])', root).forEach(function (el) {
+    try {
+      window.katex.render(el.getAttribute('data-src'), el, { displayMode: el.getAttribute('data-d') === '1', throwOnError: false, errorColor: '#b00020', strict: 'ignore', trust: false, maxExpand: 2000 });
+      el.setAttribute('data-ok', '1');
+    } catch (e) { el.setAttribute('data-ok', '0'); }
+  });
+};
+(function () {
+  var queued = false;
+  function scan() { queued = false; Tex.render(document); }
+  function queue() { if (!queued) { queued = true; (window.requestAnimationFrame || setTimeout)(scan); } }
+  window.texReady = queue;
+  window.addEventListener('load', queue);
+  if (window.MutationObserver) new MutationObserver(queue).observe(document.documentElement, { childList: true, subtree: true });
+})();
+
+/* ---------- วางจากเว็บ / Word: แปลงเป็นข้อความ + LaTeX ---------- */
+var TEX_BIG = { '∑': '\\sum', '∏': '\\prod', '∐': '\\coprod', '∫': '\\int', '∬': '\\iint', '∭': '\\iiint', '∮': '\\oint', '⋃': '\\bigcup', '⋂': '\\bigcap', '⋁': '\\bigvee', '⋀': '\\bigwedge' };
+var TEX_FUNC = /^(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|coth|log|ln|lg|exp|lim|liminf|limsup|max|min|sup|inf|det|dim|ker|gcd|deg|arg|hom|Pr|mod)$/;
+var TEX_ACC = { '̂': 'hat', '^': 'hat', 'ˆ': 'hat', '̃': 'tilde', '~': 'tilde', '˜': 'tilde', '̄': 'overline', '¯': 'overline', '‾': 'overline', '̅': 'overline', '̇': 'dot', '˙': 'dot', '̈': 'ddot', '¨': 'ddot', '⃗': 'vec', '→': 'vec', '̌': 'check', 'ˇ': 'check', '́': 'acute', '´': 'acute', '̀': 'grave', '`': 'grave', '̆': 'breve', '˘': 'breve' };
+var TEX_DELIM = { '': '.', '(': '(', ')': ')', '[': '[', ']': ']', '{': '\\{', '}': '\\}', '|': '|', '‖': '\\|', '⟨': '\\langle', '⟩': '\\rangle', '〈': '\\langle', '〉': '\\rangle', '⌊': '\\lfloor', '⌋': '\\rfloor', '⌈': '\\lceil', '⌉': '\\rceil', '/': '/', '\\': '\\backslash' };
+
+Tex.escMath = function (t, raw) {
+  return String(t).replace(/[​-‍⁡-⁤﻿]/g, '').replace(/[\\{}%&#_$^~]/g, function (c) {
+    if (c === '&' && raw) return c;
+    return c === '\\' ? '\\backslash ' : c === '^' ? '\\^{}' : c === '~' ? '\\sim ' : '\\' + c;
+  });
+};
+Tex.escText = function (t) {
+  return String(t).replace(/[\\{}%&#_$^~]/g, function (c) { return c === '\\' ? '\\textbackslash{}' : c === '^' ? '\\^{}' : c === '~' ? '\\~{}' : '\\' + c; });
+};
+function texKids(el, fn) { return Array.prototype.map.call(el.childNodes, function (n) { return n.nodeType === 1 ? fn(n) : ''; }).join(''); }
+function texKid(el, name) { for (var i = 0; i < el.children.length; i++) if (el.children[i].localName === name) return el.children[i]; return null; }
+function texKidsNamed(el, name) { return Array.prototype.filter.call(el.children, function (c) { return c.localName === name; }); }
+function texAttr(el, tag, attr) { var k = el && texKid(el, tag); return k ? (k.getAttribute('m:val') || k.getAttribute('val') || k.getAttribute(attr || 'val')) : null; }
+
+/** OMML (สมการ Word) -> LaTeX */
+Tex.omml = function (el, eq) {
+  var K = function (n) { return Tex.omml(n, eq); };
+  var arg = function (e) { return e ? '{' + K(e) + '}' : '{}'; };
+  var name = el.localName;
+  var sub = function (n) { return texKid(el, n); };
+  var ex = function (n) { var k = sub(n); return k ? texKids(k, K) : ''; };
+  switch (name) {
+    case 'oMathPara': case 'oMath': case 'e': case 'num': case 'den': case 'sub': case 'sup': case 'deg': case 'lim': case 'fName': case 'box': case 'borderBox': case 'phant': case 'oMathParaPr':
+      return name === 'oMathParaPr' ? '' : texKids(el, K);
+    case 'r': {
+      var t = '', nor = false, pr = sub('rPr');
+      if (pr && sub_(pr, 'nor')) nor = true;
+      Array.prototype.forEach.call(el.children, function (c) { if (c.localName === 't') t += c.textContent; });
+      if (nor) return '\\text{' + Tex.escText(t) + '}';
+      var sty = pr && (texAttr(pr, 'sty') || '');
+      var out = Tex.escMath(t, eq).replace(/ +/g, ' ');
+      if (sty === 'p' && /^[A-Za-z]{2,}$/.test(t)) return TEX_FUNC.test(t) ? '\\' + t + ' ' : '\\mathrm{' + t + '}';
+      if (sty === 'p' && /^[A-Za-z]$/.test(t)) return '\\mathrm{' + t + '}';
+      if (sty === 'b' || sty === 'bi') return '\\mathbf{' + out + '}';
+      return out.replace(/ /g, '');
+    }
+    case 'f': {
+      var ty = texAttr(sub('fPr'), 'type');
+      if (ty === 'lin') return '{' + ex('num') + '}/{' + ex('den') + '}';
+      if (ty === 'noBar') return '\\binom{' + ex('num') + '}{' + ex('den') + '}';
+      return '\\frac{' + ex('num') + '}{' + ex('den') + '}';
+    }
+    case 'sSup': return '{' + ex('e') + '}^{' + ex('sup') + '}';
+    case 'sSub': return '{' + ex('e') + '}_{' + ex('sub') + '}';
+    case 'sSubSup': return '{' + ex('e') + '}_{' + ex('sub') + '}^{' + ex('sup') + '}';
+    case 'sPre': return '{}_{' + ex('sub') + '}^{' + ex('sup') + '}{' + ex('e') + '}';
+    case 'rad': {
+      var hide = texAttr(sub('radPr'), 'degHide');
+      var deg = ex('deg').trim();
+      return (hide === '1' || hide === 'on' || hide === 'true' || !deg) ? '\\sqrt{' + ex('e') + '}' : '\\sqrt[' + deg + ']{' + ex('e') + '}';
+    }
+    case 'nary': {
+      var pr2 = sub('naryPr'), chr = pr2 ? texAttr(pr2, 'chr') : null;
+      if (chr === null || chr === undefined) chr = '∫';
+      var op = TEX_BIG[chr] || chr;
+      var lo = ex('sub').trim(), up = ex('sup').trim();
+      return op + (lo ? '_{' + lo + '}' : '') + (up ? '^{' + up + '}' : '') + '{' + ex('e') + '}';
+    }
+    case 'd': {
+      var dp = sub('dPr'), beg = dp ? texAttr(dp, 'begChr') : null, end = dp ? texAttr(dp, 'endChr') : null, sep = dp ? texAttr(dp, 'sepChr') : null;
+      if (beg === null) beg = '('; if (end === null) end = ')'; if (sep === null) sep = '|';
+      var items = texKidsNamed(el, 'e').map(K);
+      var L = TEX_DELIM[beg], R = TEX_DELIM[end];
+      var body = items.join(sep === '|' ? ' \\mid ' : sep === ',' ? ',' : sep);
+      return (L !== undefined && R !== undefined) ? '\\left' + L + ' ' + body + ' \\right' + R : beg + body + end;
+    }
+    case 'func': {
+      var f = ex('fName').trim(), fl = f.replace(/\s+/g, '');
+      var head = f.charAt(0) === '\\' ? f : TEX_FUNC.test(fl) ? '\\' + fl + ' ' : '\\operatorname{' + fl + '}';
+      return head + '{' + ex('e') + '}';
+    }
+    case 'limLow': { var b = ex('e').trim(); return /^[a-zA-Z]{2,}$/.test(b) && TEX_FUNC.test(b) ? '\\' + b + '_{' + ex('lim') + '}' : '\\underset{' + ex('lim') + '}{' + b + '}'; }
+    case 'limUpp': return '\\overset{' + ex('lim') + '}{' + ex('e') + '}';
+    case 'acc': {
+      var ch = texAttr(sub('accPr'), 'chr'); if (ch === null || ch === undefined) ch = '̂';
+      return '\\' + (TEX_ACC[ch] || 'hat') + '{' + ex('e') + '}';
+    }
+    case 'bar': return texAttr(sub('barPr'), 'pos') === 'bot' ? '\\underline{' + ex('e') + '}' : '\\overline{' + ex('e') + '}';
+    case 'groupChr': return texAttr(sub('groupChrPr'), 'pos') === 'top' ? '\\overbrace{' + ex('e') + '}' : '\\underbrace{' + ex('e') + '}';
+    case 'eqArr': return '\\begin{aligned}' + texKidsNamed(el, 'e').map(function (r) { return Tex.omml(r, true); }).join(' \\\\ ') + '\\end{aligned}';
+    case 'm': return '\\begin{matrix}' + texKidsNamed(el, 'mr').map(function (r) { return texKidsNamed(r, 'e').map(function (c) { return Tex.omml(c, true); }).join(' & '); }).join(' \\\\ ') + '\\end{matrix}';
+    default: return /Pr$/.test(name) || name === 'ctrlPr' ? '' : texKids(el, K);
+  }
+};
+function sub_(pr, n) { var k = texKid(pr, n); return !!k && !/^(0|off|false)$/.test(k.getAttribute('m:val') || k.getAttribute('val') || '1'); }
+
+/** MathML -> LaTeX */
+Tex.mml = function (el) {
+  var K = function (n) { return Tex.mml(n); };
+  var kids = function () { return Array.prototype.filter.call(el.children, function (c) { return c.localName !== 'annotation' && c.localName !== 'annotation-xml'; }); };
+  var ch = kids();
+  var g = function (i) { return ch[i] ? '{' + K(ch[i]) + '}' : '{}'; };
+  var txt = function () { return (el.textContent || '').replace(/[​-‍⁡-⁤﻿]/g, '').trim(); };
+  var bigOrFunc = function (n) { var t = n ? (n.textContent || '').trim() : ''; return TEX_BIG[t] || (TEX_FUNC.test(t) ? '\\' + t : ''); };
+  switch (el.localName) {
+    case 'math': case 'mrow': case 'mstyle': case 'mpadded': case 'menclose': case 'merror': case 'mmultiscripts':
+      return ch.map(K).join('');
+    case 'semantics': return ch[0] ? K(ch[0]) : '';
+    case 'mphantom': return '';
+    case 'mn': return Tex.escMath(txt());
+    case 'mi': { var t = txt(); return t.length > 1 && /^[A-Za-z]+$/.test(t) ? (TEX_FUNC.test(t) ? '\\' + t + ' ' : '\\mathrm{' + t + '}') : Tex.escMath(t); }
+    case 'mo': { var o = txt(); return TEX_BIG[o] ? TEX_BIG[o] + ' ' : o === '' ? '' : o === '|' ? '|' : Tex.escMath(o); }
+    case 'mtext': { var tx = (el.textContent || '').replace(/ /g, ' '); return tx.trim() ? '\\text{' + Tex.escText(tx) + '}' : '\\ '; }
+    case 'mspace': return '\\ ';
+    case 'mfrac': return (el.getAttribute('linethickness') === '0' ? '\\binom' : '\\frac') + g(0) + g(1);
+    case 'msup': return g(0) + '^' + g(1);
+    case 'msub': return g(0) + '_' + g(1);
+    case 'msubsup': return g(0) + '_' + g(1) + '^' + g(2);
+    case 'msqrt': return '\\sqrt{' + ch.map(K).join('') + '}';
+    case 'mroot': return '\\sqrt[' + (ch[1] ? K(ch[1]) : '') + ']' + g(0);
+    case 'munder': { var bo = bigOrFunc(ch[0]); return bo ? bo + '_' + g(1) : '\\underset' + g(1) + g(0); }
+    case 'mover': {
+      var oc = ch[1] ? (ch[1].textContent || '').trim() : '';
+      if (TEX_ACC[oc] && (el.getAttribute('accent') === 'true' || oc.length === 1)) return '\\' + TEX_ACC[oc] + g(0);
+      var bo2 = bigOrFunc(ch[0]); return bo2 ? bo2 + '^' + g(1) : '\\overset' + g(1) + g(0);
+    }
+    case 'munderover': { var bo3 = bigOrFunc(ch[0]); return (bo3 || K(ch[0])) + '_' + g(1) + '^' + g(2); }
+    case 'mfenced': {
+      var op = el.hasAttribute('open') ? el.getAttribute('open') : '(', cl = el.hasAttribute('close') ? el.getAttribute('close') : ')';
+      var sp = el.hasAttribute('separators') ? el.getAttribute('separators') : ',';
+      var L = TEX_DELIM[op], R = TEX_DELIM[cl];
+      var inner = ch.map(K).join(sp.charAt(0) || '');
+      return L !== undefined && R !== undefined ? '\\left' + L + ' ' + inner + ' \\right' + R : op + inner + cl;
+    }
+    case 'mtable': return '\\begin{matrix}' + ch.map(function (r) { return Array.prototype.map.call(r.children, K).join(' & '); }).join(' \\\\ ') + '\\end{matrix}';
+    case 'mtr': case 'mlabeledtr': return Array.prototype.map.call(el.children, K).join(' & ');
+    case 'mtd': return ch.map(K).join('');
+    default: return ch.map(K).join('');
+  }
+};
+
+var TEX_SUP = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '−': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', 'n': 'ⁿ', 'i': 'ⁱ' };
+var TEX_SUB = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', '−': '₋', '=': '₌', '(': '₍', ')': '₎', 'a': 'ₐ', 'e': 'ₑ', 'h': 'ₕ', 'i': 'ᵢ', 'j': 'ⱼ', 'k': 'ₖ', 'l': 'ₗ', 'm': 'ₘ', 'n': 'ₙ', 'o': 'ₒ', 'p': 'ₚ', 'r': 'ᵣ', 's': 'ₛ', 't': 'ₜ', 'u': 'ᵤ', 'v': 'ᵥ', 'x': 'ₓ' };
+function texScript(t, map, mark) {
+  t = t.replace(/\s+/g, '');
+  if (!t) return '';
+  var all = t.split('').every(function (c) { return map[c]; });
+  return all ? t.split('').map(function (c) { return map[c]; }).join('') : '$' + mark + '{' + Tex.escMath(t) + '}$';
+}
+
+/** HTML ที่คัดลอกมา -> ข้อความพร้อมสูตร LaTeX; คืน null ถ้าไม่มีสูตร/ตัวยกตัวห้อย (ให้วางตามปกติ) */
+Tex.fromHtml = function (html) {
+  if (!/<math|<m:|msEquation|math\/tex|mwe-math|<sup|<sub|mjx-container|class="katex/i.test(html)) return null;
+  var doc = new DOMParser().parseFromString(html, 'text/html');
+  var found = false;
+  var wrap = function (tex, disp) { found = true; tex = tex.trim(); return tex ? (disp ? '$$' + tex + '$$' : '$' + tex + '$') : ''; };
+  var unTeX = function (alt) { return String(alt || '').replace(/^\s*\{\s*\\(?:displaystyle|textstyle|scriptstyle)\s*/, '').replace(/\}\s*$/, '').trim(); };
+  var fromMath = function (m) {
+    var ann = m.querySelector('annotation[encoding*="tex" i], annotation[encoding*="TeX"]');
+    var disp = m.getAttribute('display') === 'block';
+    if (ann && ann.textContent.trim()) return wrap(unTeX(ann.textContent), disp);
+    var alt = m.getAttribute('alttext');
+    if (alt && /[\\^_{}]/.test(alt)) return wrap(unTeX(alt), disp);
+    return wrap(Tex.mml(m), disp);
+  };
+  var skipTo = null, out = '';
+  var BLOCK = /^(p|div|li|tr|h[1-6]|blockquote|pre|ul|ol|table|section|article)$/;
+  function walk(n) {
+    if (n.nodeType === 3) { out += n.nodeValue.replace(/[\r\n\t ]+/g, ' '); return; }
+    if (n.nodeType === 8) {
+      var d = n.nodeValue || '';
+      if (/msEquation/.test(d) && /<m:oMath/.test(d)) {
+        var a = d.indexOf('<m:oMath'), b = d.lastIndexOf('</m:oMath');
+        var e2 = d.indexOf('>', b) + 1; // ปิดแท็ก oMath/oMathPara
+        var inner = d.slice(a, d.indexOf('<![endif]') > 0 ? d.indexOf('<![endif]') : undefined);
+        try {
+          var x = new DOMParser().parseFromString('<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + inner.replace(/<\/?m:oMathPara[^>]*>/g, '') + '</root>', 'text/xml');
+          if (!x.querySelector('parsererror')) {
+            var para = /<m:oMathPara/.test(d);
+            out += wrap(Tex.omml(x.documentElement), para);
+            skipTo = 'endif'; return;
+          }
+        } catch (err) { /* ปล่อยให้ใช้ข้อความสำรองของ Word */ }
+      }
+      if (skipTo && /^\[endif/.test(d)) skipTo = null;
+      return;
+    }
+    if (n.nodeType !== 1) return;
+    if (skipTo) return;
+    var tag = n.localName, cls = (n.getAttribute('class') || '');
+    if (/^(script|style|head)$/.test(tag)) {
+      if (tag === 'script' && /^math\/tex/.test(n.getAttribute('type') || '')) out += wrap(n.textContent, /mode=display/.test(n.getAttribute('type')));
+      return;
+    }
+    if (tag === 'math') { out += fromMath(n); return; }
+    if (/mwe-math-element/.test(cls)) {
+      var mm = n.querySelector('math'); var im = n.querySelector('img[alt]');
+      if (mm) out += fromMath(mm); else if (im) out += wrap(unTeX(im.getAttribute('alt')), /display/.test(cls + (im.getAttribute('class') || '')));
+      return;
+    }
+    if (tag === 'mjx-container') {
+      var m3 = n.querySelector('math'); var t3 = n.getAttribute('aria-label');
+      if (m3) out += fromMath(m3); else if (t3) out += t3;
+      return;
+    }
+    if (/\bkatex-html\b|\bMathJax_Preview\b|\bMathJax\b|\bMathJax_Display\b|\bMJX_Assistive_MathML\b|\bMathJax_SVG/.test(cls)) return;
+    if (tag === 'img') {
+      var alt = n.getAttribute('alt') || '';
+      if (/^\s*\{\\(displaystyle|textstyle)/.test(alt) || /math/i.test(n.getAttribute('class') || '')) out += wrap(unTeX(alt), false);
+      return;
+    }
+    if (tag === 'br') { out += '\n'; return; }
+    if (tag === 'sup') { out += texScript(n.textContent, TEX_SUP, '^'); found = true; return; }
+    if (tag === 'sub') { out += texScript(n.textContent, TEX_SUB, '_'); found = true; return; }
+    var block = BLOCK.test(tag);
+    if (block) out += '\n';
+    Array.prototype.forEach.call(n.childNodes, walk);
+    if (block) out += '\n';
+  }
+  walk(doc.body || doc.documentElement);
+  if (!found) return null;
+  return out.replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '').replace(/[  ]{2,}/g, ' ');
+};
+
+/** แทรกข้อความที่ตำแหน่งเคอร์เซอร์ (แล้วแจ้งให้ระบบบันทึก) */
+Tex.insert = function (el, text) {
+  var s = el.selectionStart, e = el.selectionEnd;
+  if (typeof s !== 'number') { s = e = el.value.length; }
+  el.focus();
+  el.setRangeText(text, s, e, 'end');
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+};
 </script>
   <script>
 var Student = (function () {
@@ -3651,7 +3972,7 @@ var Student = (function () {
         var picture = c.image ? '<span class="optimg"><img src="' + esc(c.image) + '" alt="รูปตัวเลือกที่ ' + (j + 1) + '">' +
           '<button type="button" class="small" data-act="stu.zoom">ขยายรูป</button></span>' : '';
         return '<label class="option ' + (on ? 'selected' : '') + '"><input type="radio" name="ans" value="' + esc(c.id) + '"' + (on ? ' checked' : '') + '>' +
-          '<span class="optbody"><span class="pre">' + esc(c.text) + '</span>' + picture + '</span></label>';
+          '<span class="optbody"><span class="pre">' + Tex.rich(c.text) + '</span>' + picture + '</span></label>';
       }).join('');
     } else {
       body = '<textarea id="textAns" maxlength="' + X.d.maxText + '" placeholder="พิมพ์คำตอบที่นี่ (วางข้อความไม่ได้)" ' +
@@ -3662,7 +3983,7 @@ var Student = (function () {
       '<div class="card"><div class="row between"><strong>ข้อ ' + (X.index + 1) + ' <span class="muted">(' + q.points + ' คะแนน)</span></strong>' +
       '<button class="small" data-act="stu.flag">' + (X.flags[q.id] ? 'เอาเครื่องหมายออก' : 'ทำเครื่องหมายไว้ก่อน') + '</button></div>' +
       setNote(X.index) +
-      '<div class="qtext pre">' + esc(q.text) + '</div>' +
+      '<div class="qtext pre">' + Tex.rich(q.text) + '</div>' +
       (q.image ? '<img class="qimage" data-act="stu.zoom" src="' + esc(q.image) + '" alt="รูปประกอบคำถาม (กดเพื่อขยาย)">' : '') + body +
       '<div class="row between" style="margin-top:1rem">' +
       '<button data-act="stu.go" data-i="' + (X.index - 1) + '"' + (X.index === 0 ? ' disabled' : '') + '>← ข้อก่อนหน้า</button>' +
@@ -3929,6 +4250,7 @@ var Admin = (function () {
   var CHOICE_IMAGE_MAX = 16000; // ขนาดรูปตัวเลือกหลังย่อ
   var imgMenu = '';             // ช่องรูปที่กำลังเปิดเมนู +
   var setPick = { from: 1, to: 2 }; // ค่าที่เลือกในกล่องข้อต่อเนื่อง
+  var lastField = null;         // ช่องพิมพ์ล่าสุดที่ใช้แทรกสัญลักษณ์
   var targetsOpen = false;     // กล่องห้องที่เปิดสอบ ย่อไว้จนกว่าจะกดเลือก
   var levelsOpen = {};         // ชั้นที่ติ๊กไว้แล้ว (แสดงรายห้องให้เลือก)
   var setsOpen = false;        // กล่องข้อต่อเนื่องย่อไว้จนกว่าจะกดแสดง
@@ -3939,7 +4261,7 @@ var Admin = (function () {
   var prefetched = false;
   var teacherForm = null;      // บัญชีที่กำลังสร้างหรือแก้ไข
   var ownerFilter = 'all';     // แอดมินกรองข้อสอบตามผู้ดูแล
-  var NEED_API = 16;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
+  var NEED_API = 17;            // รุ่น Code.gs ที่หน้าเว็บนี้ต้องใช้ (ตรงกับ API_VERSION)
   var serverOld = false;       // Code.gs ที่ใช้งานอยู่เก่ากว่าที่ต้องใช้
 
   function isAdmin() { return !data || !data.me || data.me.admin; }
@@ -4357,6 +4679,36 @@ var Admin = (function () {
         : '<div class="muted">' + esc(targetText(ed.targets)) + '</div>');
   }
   function drawTargets() { $('#targetsCard').innerHTML = targetsHtml(); }
+  var SYM = [
+    ['ตัวอักษรกรีก', 'α β γ δ ε ζ η θ ι κ λ μ ν ξ π ρ σ τ υ φ χ ψ ω Γ Δ Θ Λ Ξ Π Σ Φ Ψ Ω'],
+    ['เครื่องหมายคณิตศาสตร์', '± ∓ × ÷ · ∘ ≤ ≥ ≠ ≈ ≡ ≅ ∝ ∞ ° ′ ″ √ ∛ ∜ ∑ ∏ ∫ ∬ ∮ ∂ ∇ ‰ ⌊ ⌋ ⌈ ⌉ ‖ ⟨ ⟩'],
+    ['เซต ตรรกะ ลูกศร', '∈ ∉ ∋ ⊂ ⊃ ⊆ ⊇ ∪ ∩ ∅ ∀ ∃ ¬ ∧ ∨ ⊕ ⇒ ⇔ ⟹ → ← ↔ ↦ ⇌ ∴ ∵ ∠ ⊥ ∥ △ ℕ ℤ ℚ ℝ ℂ'],
+    ['ตัวยก ตัวห้อย', '⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁺ ⁻ ⁿ ₀ ₁ ₂ ₃ ₄ ₅ ₆ ₇ ₈ ₉ ₊ ₋ ₙ ₓ'],
+    ['โครงสูตร (LaTeX)', '$\\frac{a}{b}$|เศษส่วน\n$\\sqrt{x}$|รากที่สอง\n$\\sqrt[3]{x}$|รากที่ n\n$x^{2}$|ยกกำลัง\n$x_{i}$|ตัวห้อย\n$\\sum_{i=1}^{n} a_i$|ผลรวม\n$\\int_{a}^{b} f(x)\\,dx$|อินทิกรัล\n$\\lim_{x \\to 0} f(x)$|ลิมิต\n$\\vec{v}$|เวกเตอร์\n$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$|เมทริกซ์\n$$\\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$|สูตรกลางบรรทัด\n$\\ce{H2O}$|สูตรเคมี\n$\\ce{2H2 + O2 -> 2H2O}$|สมการเคมี']
+  ];
+  function symbolPanel() {
+    return '<h3 style="margin:0 0 .3rem">สูตรและสัญลักษณ์</h3><div class="muted" style="font-size:.85rem">กดเพื่อแทรกที่เคอร์เซอร์ · พิมพ์สูตร LaTeX ครอบด้วย $...$ · วางสูตรจากเว็บ/Word ได้โดยตรง</div>' +
+      SYM.map(function (g) {
+        var items = g[1].indexOf('|') >= 0 ? g[1].split('\n').map(function (x) { return x.split('|'); }) : g[1].split(' ').map(function (x) { return [x, x]; });
+        return '<h4>' + g[0] + '</h4><div class="sy">' + items.map(function (it) {
+          return '<button type="button" class="small' + (it[0] === it[1] ? '' : ' tpl') + '" data-act="adm.symInsert" data-ins="' + esc(it[0]) + '" title="' + esc(it[0]) + '">' + esc(it[1]) + '</button>';
+        }).join('') + '</div>';
+      }).join('') + '<div class="row" style="margin-top:.6rem"><button type="button" data-act="adm.symbols">ปิด</button></div>';
+  }
+  App.actions['adm.symbols'] = function () {
+    var old = $('#sympal');
+    if (old) { old.remove(); return; }
+    var d = document.createElement('div');
+    d.id = 'sympal'; d.className = 'sympal'; d.innerHTML = symbolPanel();
+    // กดปุ่มในแผงแล้วเคอร์เซอร์ในช่องพิมพ์ต้องไม่หาย
+    d.addEventListener('mousedown', function (e) { if (e.target.closest('button')) e.preventDefault(); });
+    document.body.appendChild(d);
+  };
+  App.actions['adm.symInsert'] = function (el) {
+    var f = lastField && document.body.contains(lastField) ? lastField : $('#editor textarea[data-qf="text"]');
+    if (!f) return toast('กดเลือกช่องคำถามหรือตัวเลือกก่อน');
+    Tex.insert(f, el.dataset.ins);
+  };
   App.actions['adm.toggleTargets'] = function () { targetsOpen = !targetsOpen; drawTargets(); };
 
   /** ติ๊กชั้น = แสดงรายห้อง, เอาติ๊กออก = ยกเลิกทุกห้องของชั้นนั้น */
@@ -4423,10 +4775,28 @@ var Admin = (function () {
       if (targetsOpen && !e.target.closest('#targetsCard') && !e.target.closest('[data-act="adm.saveExam"]')) { targetsOpen = false; drawTargets(); }
     });
     $('#editor').addEventListener('input', onEdit);
+    $('#editor').addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (t.dataset && t.dataset.q !== undefined && (t.tagName === 'TEXTAREA' || t.type === 'text')) lastField = t;
+    });
+    // วางจากเว็บ/Word: ถ้ามีสูตร แปลงเป็นข้อความ + LaTeX ให้ (ไม่มีสูตรก็วางตามปกติ)
+    $('#editor').addEventListener('paste', function (e) {
+      var t = e.target;
+      if (!t.dataset || t.dataset.q === undefined || !(t.tagName === 'TEXTAREA' || t.type === 'text')) return;
+      var html = e.clipboardData && e.clipboardData.getData('text/html');
+      if (!html) return;
+      var text = null;
+      try { text = Tex.fromHtml(html); } catch (err) { text = null; }
+      if (text === null) return;
+      e.preventDefault();
+      if (t.tagName !== 'TEXTAREA') text = text.replace(/\s*\n\s*/g, ' ');
+      Tex.insert(t, text);
+      toast('แปลงสูตรที่วางเป็นรูปแบบสูตรให้แล้ว ตรวจในช่อง "ตัวอย่างที่นักเรียนเห็น"');
+    });
     $('#editor').addEventListener('change', onEdit);
   }
 
-  function resetEditorState() { targetsOpen = false; levelsOpen = {}; imgMenu = ''; setPick = { from: 1, to: 2 }; setsOpen = false; dtDraft = {}; }
+  function resetEditorState() { var sp = $('#sympal'); if (sp) sp.remove(); lastField = null; targetsOpen = false; levelsOpen = {}; imgMenu = ''; setPick = { from: 1, to: 2 }; setsOpen = false; dtDraft = {}; }
 
   function defaultGuard() { return { lockAfter: 1, fullscreen: true, bindDevice: true, code: '' }; }
 
@@ -4470,7 +4840,15 @@ var Admin = (function () {
       (q.type === 'choice' ? 'ปรนัย ' + q.choices.length + ' ตัวเลือก' : 'อัตนัย') + ' · ' + esc(q.points) + ' คะแนน' + (hasImage ? ' · มีรูป' : '') + '</span>' +
       (run ? ' <span class="badge set">ต่อเนื่อง ' + (run.from + 1) + '–' + (run.to + 1) + '</span>' : '') +
       (why ? ' <span class="badge bad">' + why + '</span>' : '') + '</span>' +
-      '<span class="line">' + (esc(q.text) || '<span class="muted">' + (q.image ? '(คำถามเป็นรูปภาพ)' : '(ยังไม่ได้พิมพ์คำถาม)') + '</span>') + '</span>';
+      '<span class="line">' + (Tex.rich(q.text) || '<span class="muted">' + (q.image ? '(คำถามเป็นรูปภาพ)' : '(ยังไม่ได้พิมพ์คำถาม)') + '</span>') + '</span>';
+  }
+
+  /** ตัวอย่างสูตรใต้ช่องพิมพ์ (แสดงเมื่อมีสูตรในข้อความ) */
+  function mathPreview(text) { return Tex.hasMath(text) ? Tex.rich(text) : ''; }
+  function updateMathPreview(el) {
+    var key = el.dataset.c !== undefined ? 'q' + el.dataset.q + 'c' + el.dataset.c : 'q' + el.dataset.q;
+    var box = $('#editor .mathprev[data-for="' + key + '"]');
+    if (box) box.innerHTML = mathPreview(el.value);
   }
 
   function questionForm(q, i) {
@@ -4486,7 +4864,7 @@ var Admin = (function () {
             '<input type="text" data-q="' + i + '" data-c="' + j + '" value="' + esc(c.text) + '" placeholder="ตัวเลือกที่ ' + (j + 1) + (c.image ? ' (มีรูปแล้ว เว้นว่างได้)' : '') + '">' +
             imageButton(i, j) +
             '<button class="small danger" data-act="adm.delChoice"' + a + ' data-j="' + j + '"' + (q.choices.length <= 2 ? ' disabled' : '') + '>ลบ</button></div>' +
-            imageSlot(i, j) + '</div>';
+            '<div class="mathprev pre" data-for="q' + i + 'c' + j + '">' + mathPreview(c.text) + '</div>' + imageSlot(i, j) + '</div>';
         }).join('');
     } else {
       body = '<label class="field">คำตอบที่ยอมรับ (บรรทัดละ 1 คำตอบ) — ถ้าเว้นว่าง ครูตรวจให้คะแนนเอง' +
@@ -4500,8 +4878,9 @@ var Admin = (function () {
       '<button class="small" data-act="adm.moveQ"' + a + ' data-d="-1" title="เลื่อนขึ้น"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
       '<button class="small" data-act="adm.moveQ"' + a + ' data-d="1" title="เลื่อนลง"' + (i === end ? ' disabled' : '') + '>↓</button>' +
       '<button class="small" data-act="adm.copyQ"' + a + '>คัดลอก</button><button class="small danger" data-act="adm.delQ"' + a + '>ลบข้อ</button></div></div>' +
-      '<div class="field"><div class="row between qhead"><strong>คำถาม</strong>' + imageButton(i) + '</div>' +
-      '<textarea data-q="' + i + '" data-qf="text" aria-label="คำถาม">' + esc(q.text) + '</textarea>' + imageSlot(i) + '</div>' +
+      '<div class="field"><div class="row between qhead"><strong>คำถาม</strong><span class="row"><button type="button" class="small" data-act="adm.symbols" title="สูตรและสัญลักษณ์ทางคณิตศาสตร์">∑ สูตร/สัญลักษณ์</button>' + imageButton(i) + '</span></div>' +
+      '<textarea data-q="' + i + '" data-qf="text" aria-label="คำถาม">' + esc(q.text) + '</textarea>' +
+      '<div class="mathprev pre" data-for="q' + i + '">' + mathPreview(q.text) + '</div>' + imageSlot(i) + '</div>' +
       body +
       '<div class="row between" style="margin-top:.75rem"><button data-act="adm.stepQ"' + a + ' data-d="-1"' + (i === 0 ? ' disabled' : '') + '>‹ ข้อก่อนหน้า</button>' +
       '<button data-act="adm.openQ"' + a + '>ย่อข้อนี้</button>' +
@@ -4788,7 +5167,7 @@ var Admin = (function () {
     } else if (el.dataset.q !== undefined) {
       var q = ed.questions[Number(el.dataset.q)];
       var qf = el.dataset.qf;
-      if (el.dataset.c !== undefined) q.choices[Number(el.dataset.c)].text = el.value;
+      if (el.dataset.c !== undefined) { q.choices[Number(el.dataset.c)].text = el.value; updateMathPreview(el); }
       else if (qf === 'keys') q.keys = el.value.split('\n');
       else if (qf === 'ai') q.ai = el.checked;
       else if (qf === 'correct') q.correct = el.value;
@@ -4808,7 +5187,7 @@ var Admin = (function () {
         }
         if (q.type === 'text' && !q.keys) q.keys = [];
         renderQuestions();
-      } else q[qf] = el.value;
+      } else { q[qf] = el.value; if (qf === 'text') updateMathPreview(el); }
       // อัปเดตเฉพาะตอนพิมพ์ (ถ้าวาดใหม่ตอน change การกดการ์ดอื่นอาจไม่ติด)
       if (e.type === 'input') refreshMini(Number(el.dataset.q));
     }
@@ -5535,11 +5914,11 @@ var Admin = (function () {
       var picture = function (url) { return url ? '<img class="thumb" alt="รูป" src="' + esc(url) + '">' : ''; };
       var choice = function (id) {
         var c = (q.choices || []).filter(function (c) { return c.id === id; })[0];
-        return c ? esc(c.text) + picture(c.image) : '';
+        return c ? Tex.rich(c.text) + picture(c.image) : '';
       };
       var answer = it.answer === null ? '<span class="muted">ไม่ได้ตอบ</span>' : q.type === 'choice' ? choice(it.answer) : esc(it.answer);
       var key = q.type === 'choice' ? choice(q.correct) : (q.keys.length ? esc(q.keys.join(' | ')) : '<span class="muted">' + 'ครูตรวจเอง' + '</span>');
-      return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + esc(q.text) + '</div>' + picture(q.image) +
+      return '<div class="card att-item"><div class="pre"><strong>ข้อ ' + (i + 1) + '.</strong> ' + Tex.rich(q.text) + '</div>' + picture(q.image) +
         '<div class="pre">คำตอบ: ' + answer + '</div><div class="pre">เฉลย: ' + key + '</div>' + aiNote(it) +
         '<div class="row">คะแนน <input type="number" class="manual" data-qid="' + esc(q.id) + '" data-old="' + it.got + '" data-pending="' + (it.pending ? 1 : 0) + '" value="' + (it.pending ? '' : it.got) + '" min="0" max="' + q.points + '" step="0.25" style="width:100px"' + (canGrade ? '' : ' disabled') + '> / ' + q.points +
         (it.pending ? ' <span class="badge warn pend">รอตรวจ</span>' : '') + ' <span class="sv muted"></span></div></div>';
